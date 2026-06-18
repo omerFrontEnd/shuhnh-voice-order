@@ -152,3 +152,22 @@ def extract_answer_fields(text: str, fields: list) -> dict:
     prompt = ANSWER_EXTRACTION_PROMPT.format(fields=", ".join(fields))
     response = model.generate_content([prompt, text])
     return _parse_json(response.text)
+
+
+def enhance_address(address: str) -> str:
+    """يُحسّن العنوان ليكون أدق لـ Geocoding API."""
+    model = _get_model()
+    prompt = f"""أنت نظام تحسين عناوين للمملكة العربية السعودية.
+حوّل العنوان التالي إلى صيغة رسمية كاملة تناسب Google Geocoding API.
+أضف: الحي إن عُرف، المدينة، المنطقة الإدارية، المملكة العربية السعودية.
+أرجع العنوان المحسّن فقط بدون أي شرح أو نص إضافي.
+
+العنوان: {address}"""
+    try:
+        response = model.generate_content(prompt)
+        enhanced = response.text.strip()
+        if not enhanced or len(enhanced) > 300:
+            return address
+        return enhanced
+    except Exception:
+        return address

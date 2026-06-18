@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>شحنة الذكية — الترتيب الذكي للأسئلة</title>
+  <title>شحنة الذكية</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
 
   <header>
     <div>
-      <div class="logo">شحنة الذكية ✦</div>
-      <div class="subtitle">الترتيب الذكي للأسئلة بناءً على التبعيات</div>
+      <div class="logo">شحنة ✦</div>
+      <div class="subtitle">أخبرني بطلبك وسأسألك فقط عما أحتاجه</div>
     </div>
   </header>
 
@@ -27,31 +27,124 @@
         ملخص الطلب
       </div>
       <div class="summary-body" id="summary-body"></div>
+      <div class="summary-actions">
+        <button id="confirm-order-btn" class="btn-confirm">تأكيد الطلب</button>
+      </div>
     </div>
 
     <!-- New session button -->
     <button id="new-session-btn">+ طلب جديد</button>
+
+    <!-- Recording status -->
+    <div id="recording-status" class="recording-status hidden">
+      <div class="pulse"></div>
+      <span>جارٍ التسجيل...</span>
+    </div>
 
     <!-- Input bar -->
     <div class="input-bar">
       <textarea
         id="msg-input"
         rows="1"
-        placeholder="اكتب طلبك هنا..."
+        placeholder="اكتب طلبك أو سجّل صوتاً..."
         autocomplete="off"
         autocorrect="off"
         spellcheck="false"
       ></textarea>
       <button id="send-btn" aria-label="إرسال">
-        <!-- Send arrow icon (RTL: pointing left) -->
         <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
           <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/>
+        </svg>
+      </button>
+      <button id="mic-btn" class="btn-mic" aria-label="تسجيل صوتي">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+          <line x1="12" y1="19" x2="12" y2="23"/>
+          <line x1="8" y1="23" x2="16" y2="23"/>
         </svg>
       </button>
     </div>
 
   </div>
 
+  <!-- Map card template (cloned per use) -->
+  <template id="tpl-map-card">
+    <div class="chat-card map-card">
+      <div class="card-label"></div>
+      <div class="map-notice hidden"></div>
+      <div class="map-container"></div>
+      <div class="map-chosen-address"></div>
+      <textarea class="map-address-input hidden" rows="2" dir="rtl" placeholder="اكتب العنوان..."></textarea>
+      <div class="card-actions">
+        <button class="btn-confirm-address btn-secondary-sm hidden">تأكيد النص</button>
+        <button class="btn-submit-address btn-primary-sm" disabled>تأكيد الموقع</button>
+      </div>
+    </div>
+  </template>
+
+  <!-- Dimensions card template -->
+  <template id="tpl-dimensions-card">
+    <div class="chat-card dimensions-card">
+      <div class="card-label">أبعاد البضاعة (بالمتر)</div>
+      <div class="dimensions-grid">
+        <div class="dim-field">
+          <label>الطول</label>
+          <input type="number" class="dim-length" min="0.1" step="0.1" placeholder="م" />
+        </div>
+        <div class="dim-field">
+          <label>العرض</label>
+          <input type="number" class="dim-width" min="0.1" step="0.1" placeholder="م" />
+        </div>
+        <div class="dim-field">
+          <label>الارتفاع</label>
+          <input type="number" class="dim-height" min="0.1" step="0.1" placeholder="م" />
+        </div>
+      </div>
+      <div class="dim-preview"></div>
+      <div class="card-actions">
+        <button class="btn-change-unit btn-link-sm">تغيير الوحدة</button>
+        <button class="btn-send-dims btn-primary-sm" disabled>تأكيد</button>
+      </div>
+    </div>
+  </template>
+
+  <!-- Schedule card template -->
+  <template id="tpl-schedule-card">
+    <div class="chat-card schedule-card">
+      <div class="card-label">حدد موعد الاستلام</div>
+      <div class="schedule-grid">
+        <div class="schedule-field">
+          <label>التاريخ</label>
+          <input type="date" class="schedule-date" />
+        </div>
+        <div class="schedule-field">
+          <label>الوقت</label>
+          <input type="time" class="schedule-time" />
+        </div>
+      </div>
+      <div class="card-actions">
+        <button class="btn-confirm-schedule btn-primary-sm" disabled>تأكيد الموعد</button>
+      </div>
+    </div>
+  </template>
+
+  <!-- Notes card template -->
+  <template id="tpl-notes-card">
+    <div class="chat-card notes-card">
+      <div class="card-label">ملاحظات إضافية (اختياري)</div>
+      <textarea class="notes-input" rows="3" dir="rtl" placeholder="مثال: البضاعة هشة، لا تعرض للشمس..."></textarea>
+      <div class="card-actions">
+        <button class="btn-skip-notes btn-secondary-sm">تخطي</button>
+        <button class="btn-save-notes btn-primary-sm">حفظ ومتابعة</button>
+      </div>
+    </div>
+  </template>
+
+  <script>
+    // Google Maps API key injected from backend env — fallback handled in app.js
+    window.GOOGLE_MAPS_API_KEY = "";
+  </script>
   <script src="app.js"></script>
 </body>
 </html>
