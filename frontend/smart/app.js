@@ -817,3 +817,420 @@ confirmOrderBtn.addEventListener("click", () => {
 fetchMapsKey();
 appendWelcome();
 msgInput.focus();
+
+/* ══════════════════════════════════════════
+   VOICE CALL — Gemini Live API
+══════════════════════════════════════════ */
+const callBtn        = document.getElementById("call-btn");
+const callOverlay    = document.getElementById("call-overlay");
+const endCallBtn     = document.getElementById("end-call-btn");
+const callStatus     = document.getElementById("call-status");
+const callWave       = document.getElementById("call-wave");
+const callMicInd     = document.getElementById("call-mic-indicator");
+const callTranscript = document.getElementById("call-transcript");
+const callCards      = document.getElementById("call-cards");
+const callRings      = document.getElementById("call-rings");
+
+const WS_BASE = API_BASE.replace("/api/smart", "").replace("http://", "ws://").replace("https://", "wss://");
+
+let callWs           = null;
+let callSessionId    = null;
+let callMicStream    = null;
+let callAudioCtx     = null;
+let callAudioQueue   = [];
+let callPlaying      = false;
+let callScriptProc   = null;
+let callSourceNode   = null;
+let callWorkletNode  = null;
+
+// ── Open call overlay ──────────────────────────────────────────
+callBtn.addEventListener("click", startCall);
+endCallBtn.addEventListener("click", endCall);
+
+async function startCall() {
+  callSessionId = sessionId || ("call_" + Date.now());
+
+  // Show overlay
+  callOverlay.classList.remove("hidden");
+  callBtn.classList.add("in-call");
+  callStatus.textContent = "جارٍ الاتصال...";
+  callCards.innerHTML = "";
+  callTranscript.textContent = "";
+  callWave.classList.add("hidden");
+  callMicInd.classList.add("hidden");
+  callRings.classList.remove("hidden");
+
+  // Connect WebSocket
+  callWs = new WebSocket(`${WS_BASE}/ws/call/${callSessionId}`);
+  callWs.binaryType = "arraybuffer";
+
+  callWs.onopen = () => {
+    callStatus.textContent = "متصل — شحني معك";
+    callRings.classList.add("hidden");
+    startCallMic();
+  };
+
+  callWs.onmessage = (evt) => {
+    if (evt.data instanceof ArrayBuffer) {
+      // Raw PCM audio from Gemini — play it
+      playPcmChunk(evt.data);
+      callWave.classList.remove("hidden");
+      callMicInd.classList.add("hidden");
+    } else {
+      const msg = JSON.parse(evt.data);
+      handleCallMessage(msg);
+    }
+  };
+
+  callWs.onerror = () => {
+    callStatus.textContent = "خطأ في الاتصال";
+  };
+
+  callWs.onclose = () => {
+    callStatus.textContent = "انتهت المكالمة";
+    stopCallMic();
+  };
+}
+
+// ── End call ────────────────────────────────────────────────────
+function endCall() {
+  if (callWs) {
+    callWs.send(JSON.stringify({ type: "end_call" }));
+    callWs.close();
+    callWs = null;
+  }
+  stopCallMic();
+  callOverlay.classList.add("hidden");
+  callBtn.classList.remove("in-call");
+  callWave.classList.add("hidden");
+  callMicInd.classList.add("hidden");
+}
+
+// ── Handle JSON messages from backend ──────────────────────────
+function handleCallMessage(msg) {
+  switch (msg.type) {
+    case "connected":
+      break;
+
+    case "transcript":
+      callTranscript.textContent = msg.text;
+      callWave.classList.remove("hidden");
+      callMicInd.classList.add("hidden");
+      break;
+
+    case "show_map":
+      callWave.classList.add("hidden");
+      renderCallMapCard(msg);
+      break;
+
+    case "show_unit_options":
+      callWave.classList.add("hidden");
+      renderCallUnitCard(msg);
+      break;
+
+    case "show_weight_options":
+      callWave.classList.add("hidden");
+      renderCallWeightCard(msg);
+      break;
+
+    case "show_shipping_options":
+      callWave.classList.add("hidden");
+      renderCallShippingCard(msg);
+      break;
+
+    case "show_schedule_picker":
+      callWave.classList.add("hidden");
+      renderCallScheduleCard(msg);
+      break;
+
+    case "complete_order":
+      // Load the order into summary then close call
+      handleCallComplete(msg);
+      break;
+
+    case "error":
+      callStatus.textContent = "خطأ: " + msg.message;
+      break;
+  }
+}
+
+// ── Send function response back to Gemini ──────────────────────
+function sendFunctionResponse(callId, name, result) {
+  if (callWs && callWs.readyState === WebSocket.OPEN) {
+    callWs.send(JSON.stringify({
+      type: "function_response",
+      call_id: callId,
+      name: name,
+      result: result,
+    }));
+  }
+}
+
+// ── Microphone → PCM 16kHz → WebSocket ───────────────────────
+async function startCallMic() {
+  try {
+    callMicStream = await navigator.mediaDevices.getUserMedia({ audio: {
+      sampleRate: 16000,
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
+    }});
+
+    callAudioCtx = new AudioContext({ sampleRate: 16000 });
+    const source = callAudioCtx.createMediaStreamSource(callMicStream);
+
+    // ScriptProcessor as fallback (AudioWorklet needs HTTPS/localhost in some browsers)
+    const bufferSize = 4096;
+    callScriptProc = callAudioCtx.createScriptProcessor(bufferSize, 1, 1);
+    callScriptProc.onaudioprocess = (e) => {
+      if (!callWs || callWs.readyState !== WebSocket.OPEN) return;
+      const float32 = e.inputBuffer.getChannelData(0);
+      const int16 = float32ToInt16(float32);
+      callWs.send(int16.buffer);
+      // Show mic indicator while user is talking
+      const rms = Math.sqrt(float32.reduce((s, x) => s + x * x, 0) / float32.length);
+      if (rms > 0.01) {
+        callMicInd.classList.remove("hidden");
+        callWave.classList.add("hidden");
+      }
+    };
+
+    source.connect(callScriptProc);
+    callScriptProc.connect(callAudioCtx.destination);
+  } catch (err) {
+    callStatus.textContent = "تعذّر الوصول للميكروفون";
+  }
+}
+
+function stopCallMic() {
+  if (callScriptProc) { callScriptProc.disconnect(); callScriptProc = null; }
+  if (callAudioCtx)   { callAudioCtx.close(); callAudioCtx = null; }
+  if (callMicStream)  { callMicStream.getTracks().forEach(t => t.stop()); callMicStream = null; }
+}
+
+function float32ToInt16(buffer) {
+  const out = new Int16Array(buffer.length);
+  for (let i = 0; i < buffer.length; i++) {
+    const s = Math.max(-1, Math.min(1, buffer[i]));
+    out[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+  }
+  return out;
+}
+
+// ── Play PCM 24kHz audio from Gemini ─────────────────────────
+// Gemini Live returns PCM 24kHz 16-bit mono
+let callPlayCtx = null;
+
+function playPcmChunk(arrayBuffer) {
+  if (!callPlayCtx) callPlayCtx = new AudioContext({ sampleRate: 24000 });
+
+  const int16 = new Int16Array(arrayBuffer);
+  const float32 = new Float32Array(int16.length);
+  for (let i = 0; i < int16.length; i++) {
+    float32[i] = int16[i] / 32768.0;
+  }
+
+  const audioBuffer = callPlayCtx.createBuffer(1, float32.length, 24000);
+  audioBuffer.copyToChannel(float32, 0);
+
+  callAudioQueue.push(audioBuffer);
+  if (!callPlaying) drainAudioQueue();
+}
+
+function drainAudioQueue() {
+  if (callAudioQueue.length === 0) { callPlaying = false; return; }
+  callPlaying = true;
+  const buf = callAudioQueue.shift();
+  const src = callPlayCtx.createBufferSource();
+  src.buffer = buf;
+  src.connect(callPlayCtx.destination);
+  src.onended = drainAudioQueue;
+  src.start();
+}
+
+// ── Interactive cards during call ─────────────────────────────
+
+function renderCallMapCard(msg) {
+  const field   = msg.field;
+  const address = msg.address;
+  const callId  = msg.call_id;
+  const label   = FIELD_LABELS[field] || field;
+
+  const wrap = document.createElement("div");
+  wrap.className = "chat-card map-card";
+  wrap.innerHTML = `
+    <div class="card-label">${label}: ${address}</div>
+    <div class="map-notice">حدد الموقع بدقة على الخريطة</div>
+    <div class="map-container" style="height:220px;border-radius:10px;"></div>
+    <div class="map-chosen-address"></div>
+    <div class="card-actions">
+      <button class="btn-submit-address btn-primary-sm" disabled>تأكيد الموقع</button>
+    </div>
+  `;
+  callCards.appendChild(wrap);
+
+  const mapEl    = wrap.querySelector(".map-container");
+  const addrEl   = wrap.querySelector(".map-chosen-address");
+  const submitBtn= wrap.querySelector(".btn-submit-address");
+  let chosenLat, chosenLng, chosenAddr;
+
+  function doInit() {
+    const defaultCoords = { lat: 24.7136, lng: 46.6753 }; // الرياض
+    const map = new google.maps.Map(mapEl, {
+      center: defaultCoords, zoom: 13,
+      mapTypeControl: false, streetViewControl: false,
+    });
+    const marker = new google.maps.Marker({ map, position: defaultCoords, draggable: true });
+    const geocoder = new google.maps.Geocoder();
+
+    function updateFromLatLng(latlng) {
+      chosenLat = latlng.lat(); chosenLng = latlng.lng();
+      geocoder.geocode({ location: latlng }, (results, status) => {
+        chosenAddr = (status === "OK" && results[0]) ? results[0].formatted_address : `${chosenLat.toFixed(5)}, ${chosenLng.toFixed(5)}`;
+        addrEl.textContent = chosenAddr;
+        submitBtn.disabled = false;
+      });
+    }
+
+    map.addListener("click", (e) => { marker.setPosition(e.latLng); updateFromLatLng(e.latLng); });
+    marker.addListener("dragend", (e) => updateFromLatLng(e.latLng));
+
+    // Geocode the address
+    geocoder.geocode({ address: address + "، السعودية" }, (results, status) => {
+      if (status === "OK" && results[0]) {
+        const loc = results[0].geometry.location;
+        map.setCenter(loc); map.setZoom(15);
+        marker.setPosition(loc);
+        updateFromLatLng(loc);
+      }
+    });
+  }
+
+  if (mapsLoaded) doInit();
+  else pendingMapInits.push(doInit);
+
+  submitBtn.addEventListener("click", () => {
+    submitBtn.disabled = true;
+    sendFunctionResponse(callId, "show_map", {
+      field, lat: chosenLat, lng: chosenLng, address: chosenAddr,
+    });
+    wrap.querySelector(".map-notice").textContent = "✓ تم تأكيد الموقع";
+    submitBtn.textContent = "تم ✓";
+  });
+}
+
+function renderCallUnitCard(msg) {
+  const units  = msg.units || [];
+  const callId = msg.call_id;
+
+  const wrap = document.createElement("div");
+  wrap.className = "chat-card";
+  wrap.innerHTML = `<div class="card-label">اختر وحدة البضاعة</div><div class="choice-buttons-row"></div>`;
+  const row = wrap.querySelector(".choice-buttons-row");
+  units.forEach(u => {
+    const btn = document.createElement("button");
+    btn.className = "choice-btn";
+    btn.textContent = u;
+    btn.addEventListener("click", () => {
+      sendFunctionResponse(callId, "show_unit_options", { selected_unit: u });
+      row.querySelectorAll(".choice-btn").forEach(b => b.disabled = true);
+      btn.style.borderColor = "var(--primary)";
+      btn.style.background  = "var(--primary-light)";
+    });
+    row.appendChild(btn);
+  });
+  callCards.appendChild(wrap);
+}
+
+function renderCallWeightCard(msg) {
+  const callId = msg.call_id;
+  const OPTIONS = [
+    { label: "صغير",   desc: "أقل من 5 كجم",   val: "أقل من 5 كجم" },
+    { label: "متوسط",  desc: "5 - 20 كجم",      val: "5-20 كجم" },
+    { label: "كبير",   desc: "أكثر من 20 كجم",  val: "أكثر من 20 كجم" },
+  ];
+
+  const wrap = document.createElement("div");
+  wrap.className = "chat-card";
+  wrap.innerHTML = `<div class="card-label">تقدير الوزن</div><div class="choice-buttons-row"></div>`;
+  const row = wrap.querySelector(".choice-buttons-row");
+  OPTIONS.forEach(o => {
+    const btn = document.createElement("button");
+    btn.className = "choice-btn weight-btn";
+    btn.innerHTML = `<strong>${o.label}</strong><span>${o.desc}</span>`;
+    btn.addEventListener("click", () => {
+      sendFunctionResponse(callId, "show_weight_options", { selected_weight: o.val });
+      row.querySelectorAll(".choice-btn").forEach(b => b.disabled = true);
+      btn.style.borderColor = "var(--primary)";
+    });
+    row.appendChild(btn);
+  });
+  callCards.appendChild(wrap);
+}
+
+function renderCallShippingCard(msg) {
+  const callId = msg.call_id;
+  const OPTIONS = [
+    { label: "سريع",   desc: "توصيل في نفس اليوم أو اليوم التالي", val: "سريع" },
+    { label: "مجدول",  desc: "حدد موعداً محدداً للاستلام",          val: "مجدول" },
+  ];
+
+  const wrap = document.createElement("div");
+  wrap.className = "chat-card";
+  wrap.innerHTML = `<div class="card-label">نوع الشحن</div><div class="choice-buttons-row"></div>`;
+  const row = wrap.querySelector(".choice-buttons-row");
+  OPTIONS.forEach(o => {
+    const btn = document.createElement("button");
+    btn.className = "choice-btn";
+    btn.innerHTML = `<strong>${o.label}</strong><span>${o.desc}</span>`;
+    btn.addEventListener("click", () => {
+      sendFunctionResponse(callId, "show_shipping_options", { selected_shipping: o.val });
+      row.querySelectorAll(".choice-btn").forEach(b => b.disabled = true);
+      btn.style.borderColor = "var(--primary)";
+      if (o.val === "مجدول") renderCallScheduleCard({ call_id: callId + "_sched" });
+    });
+    row.appendChild(btn);
+  });
+  callCards.appendChild(wrap);
+}
+
+function renderCallScheduleCard(msg) {
+  const callId = msg.call_id;
+  const tpl = document.getElementById("tpl-schedule-card");
+  const card = tpl.content.cloneNode(true).firstElementChild;
+  const dateInput = card.querySelector(".schedule-date");
+  const timeInput = card.querySelector(".schedule-time");
+  const confirmBtn= card.querySelector(".btn-confirm-schedule");
+
+  const today = new Date().toISOString().split("T")[0];
+  dateInput.min = today;
+  dateInput.value = today;
+
+  function checkReady() { confirmBtn.disabled = !dateInput.value || !timeInput.value; }
+  dateInput.addEventListener("change", checkReady);
+  timeInput.addEventListener("change", checkReady);
+
+  confirmBtn.addEventListener("click", () => {
+    const text = `${dateInput.value} - ${timeInput.value}`;
+    sendFunctionResponse(callId, "show_schedule_picker", { scheduled_time: text });
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = "تم ✓";
+  });
+
+  callCards.appendChild(card);
+}
+
+async function handleCallComplete(msg) {
+  const order = msg.order || {};
+  // Send farewell response to Gemini
+  sendFunctionResponse(msg.call_id, "complete_order", { result: "done" });
+
+  // Brief delay then close call + show summary
+  setTimeout(() => {
+    endCall();
+    // Populate session order and show summary
+    if (sessionId && order) {
+      showSummary(order);
+    }
+  }, 3000);
+}

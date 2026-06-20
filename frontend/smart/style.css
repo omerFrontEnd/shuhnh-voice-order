@@ -735,10 +735,210 @@ header .subtitle {
   padding: 10px 18px 4px;
 }
 
+/* ─── Call button in header ─── */
+.btn-call {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  background: rgba(255,255,255,0.15);
+  color: #fff;
+  border: 2px solid rgba(255,255,255,0.4);
+  border-radius: 24px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
+  font-family: inherit;
+  flex-shrink: 0;
+}
+.btn-call:hover { background: rgba(255,255,255,0.28); border-color: rgba(255,255,255,0.7); }
+.btn-call.in-call {
+  background: #ef4444;
+  border-color: #ef4444;
+  animation: pulse-ring 1.5s infinite;
+}
+
+/* ─── Call overlay ─── */
+.call-overlay {
+  position: fixed;
+  inset: 0;
+  background: linear-gradient(160deg, #0f3d22 0%, #1a6b3c 60%, #0a2e18 100%);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.call-overlay.hidden { display: none; }
+
+.call-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0;
+  padding: 40px 24px 32px;
+  width: 100%;
+  max-width: 460px;
+  height: 100%;
+  max-height: 100vh;
+  overflow-y: auto;
+}
+
+/* Avatar + rings */
+.call-avatar-wrap {
+  position: relative;
+  width: 110px;
+  height: 110px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 20px;
+  margin-top: 20px;
+}
+
+.call-avatar {
+  width: 90px;
+  height: 90px;
+  background: rgba(255,255,255,0.18);
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 3px solid rgba(255,255,255,0.5);
+  position: relative;
+  z-index: 2;
+}
+
+.call-rings { position: absolute; inset: 0; z-index: 1; }
+.ring {
+  position: absolute;
+  border-radius: 50%;
+  border: 2px solid rgba(255,255,255,0.3);
+  animation: ring-expand 2.4s ease-out infinite;
+}
+.ring-1 { inset: -8px;  animation-delay: 0s; }
+.ring-2 { inset: -20px; animation-delay: 0.8s; }
+.ring-3 { inset: -34px; animation-delay: 1.6s; }
+
+@keyframes ring-expand {
+  0%   { opacity: 0.6; transform: scale(0.85); }
+  100% { opacity: 0;   transform: scale(1.2); }
+}
+
+.call-name {
+  color: #fff;
+  font-size: 1.6rem;
+  font-weight: 700;
+  margin-bottom: 6px;
+}
+
+.call-status {
+  color: rgba(255,255,255,0.7);
+  font-size: 0.92rem;
+  margin-bottom: 24px;
+}
+
+/* Sound wave (AI speaking) */
+.call-wave {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 40px;
+  margin-bottom: 16px;
+}
+.call-wave.hidden { display: none; }
+
+.wave-bar {
+  width: 4px;
+  border-radius: 4px;
+  background: rgba(255,255,255,0.85);
+  animation: wave-anim 0.8s ease-in-out infinite alternate;
+}
+.wave-bar:nth-child(1) { animation-delay: 0.0s; height: 12px; }
+.wave-bar:nth-child(2) { animation-delay: 0.1s; height: 22px; }
+.wave-bar:nth-child(3) { animation-delay: 0.2s; height: 32px; }
+.wave-bar:nth-child(4) { animation-delay: 0.3s; height: 38px; }
+.wave-bar:nth-child(5) { animation-delay: 0.2s; height: 32px; }
+.wave-bar:nth-child(6) { animation-delay: 0.1s; height: 22px; }
+.wave-bar:nth-child(7) { animation-delay: 0.05s; height: 14px; }
+.wave-bar:nth-child(8) { animation-delay: 0.0s; height: 8px; }
+
+@keyframes wave-anim {
+  0%   { transform: scaleY(0.4); opacity: 0.6; }
+  100% { transform: scaleY(1);   opacity: 1; }
+}
+
+/* Mic indicator (user speaking) */
+.call-mic-indicator {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: rgba(255,255,255,0.9);
+  font-size: 0.88rem;
+  background: rgba(255,255,255,0.12);
+  padding: 6px 14px;
+  border-radius: 20px;
+  margin-bottom: 16px;
+}
+.call-mic-indicator.hidden { display: none; }
+
+/* Transcript */
+.call-transcript {
+  color: rgba(255,255,255,0.85);
+  font-size: 0.92rem;
+  text-align: center;
+  min-height: 2.4em;
+  max-width: 340px;
+  line-height: 1.5;
+  padding: 0 8px;
+  margin-bottom: 16px;
+}
+
+/* Cards during call */
+.call-cards {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 20px;
+}
+
+/* Override card colors inside call overlay */
+.call-cards .chat-card {
+  background: rgba(255,255,255,0.95);
+  border: none;
+  align-self: stretch;
+  max-width: 100%;
+  margin: 0;
+}
+
+/* End call button */
+.btn-end-call {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 36px;
+  background: #ef4444;
+  color: #fff;
+  border: none;
+  border-radius: 50px;
+  font-size: 1rem;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.2s, transform 0.1s;
+  margin-top: auto;
+}
+.btn-end-call:hover  { background: #dc2626; transform: scale(1.04); }
+.btn-end-call:active { transform: scale(0.97); }
+
 /* ─── Responsive ─── */
 @media (max-width: 480px) {
   .bubble-row { max-width: 90%; }
   header .logo { font-size: 1.1rem; }
   .chat-card { max-width: 98%; }
   .dimensions-grid { gap: 0.4rem; }
+  .btn-call span { display: none; }
+  .btn-call { padding: 8px 12px; }
 }

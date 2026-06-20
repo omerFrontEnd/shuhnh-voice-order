@@ -5,6 +5,7 @@ from fastapi.responses import RedirectResponse
 from dotenv import load_dotenv
 import os
 from routers.smart_order import router as smart_order_router
+from routers.voice_call import router as voice_call_router
 
 load_dotenv()
 
@@ -18,6 +19,7 @@ app.add_middleware(
 )
 
 app.include_router(smart_order_router)
+app.include_router(voice_call_router)
 
 frontend_path = os.path.join(os.path.dirname(__file__), "..", "frontend", "smart")
 app.mount("/app", StaticFiles(directory=frontend_path, html=True), name="frontend")
