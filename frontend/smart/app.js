@@ -1,6 +1,6 @@
 "use strict";
 
-const API_BASE = "http://192.168.68.51:8000/api/smart";
+const API_BASE = "https://ops.shuhnh.com/api/smart";
 
 const chatArea    = document.getElementById("chat-area");
 const msgInput    = document.getElementById("msg-input");
@@ -789,7 +789,7 @@ function appendWelcome() {
 ══════════════════════════════════════════ */
 async function fetchMapsKey() {
   try {
-    const res = await fetch("http://192.168.68.51:8000/api/config");
+    const res = await fetch("https://ops.shuhnh.com/api/config");
     if (!res.ok) return;
     const data = await res.json();
     if (data.google_maps_key) {
