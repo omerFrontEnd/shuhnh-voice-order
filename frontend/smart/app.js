@@ -127,9 +127,7 @@ function scrollBottom() {
 /* ══════════════════════════════════════════
    SUMMARY
 ══════════════════════════════════════════ */
-function showSummary(order) {
-  summaryBody.innerHTML = "";
-
+function _renderOrderSections(order, container, orderLabel) {
   const sections = [
     { title: "المرسل", fields: ["sender_name","sender_phone","sender_location"] },
     { title: "المستلم", fields: ["receiver_name","receiver_phone","receiver_location"] },
@@ -137,6 +135,13 @@ function showSummary(order) {
     { title: "الشحن", fields: ["shipping_type"] },
     { title: "ملاحظات", fields: ["notes"] },
   ];
+
+  if (orderLabel) {
+    const label = document.createElement("div");
+    label.className = "summary-order-label";
+    label.textContent = orderLabel;
+    container.appendChild(label);
+  }
 
   sections.forEach(section => {
     const secEl = document.createElement("div");
@@ -146,9 +151,7 @@ function showSummary(order) {
 
     section.fields.forEach(field => {
       const val = order[field];
-      // الملاحظات اختيارية — لا تُعرض لو فارغة أو null
       if (field === "notes" && !val) return;
-
       const row = document.createElement("div");
       row.className = "summary-row";
       row.innerHTML = `
@@ -159,7 +162,22 @@ function showSummary(order) {
       addedRows++;
     });
 
-    if (addedRows > 0) summaryBody.appendChild(secEl);
+    if (addedRows > 0) container.appendChild(secEl);
+  });
+}
+
+function showSummary(orders) {
+  summaryBody.innerHTML = "";
+  const list = Array.isArray(orders) ? orders : [orders];
+
+  list.forEach((order, i) => {
+    const label = list.length > 1 ? `الطلب ${i + 1}` : null;
+    _renderOrderSections(order, summaryBody, label);
+    if (i < list.length - 1) {
+      const divider = document.createElement("div");
+      divider.className = "summary-order-divider";
+      summaryBody.appendChild(divider);
+    }
   });
 
   summaryCard.classList.add("visible");
@@ -835,6 +853,7 @@ const WS_BASE = API_BASE.replace("/api/smart", "").replace("http://", "ws://").r
 
 let callWs           = null;
 let callSessionId    = null;
+let callSavedOrders  = [];
 let callMicStream    = null;
 let callAudioCtx     = null;
 let callAudioQueue   = [];
@@ -991,8 +1010,13 @@ function handleCallMessage(msg) {
       break;
 
     case "complete_order":
-      // Load the order into summary then close call
       handleCallComplete(msg);
+      break;
+
+    case "order_saved":
+      // طلب جزئي — احفظ الطلب الأول والمكالمة مستمرة
+      callSavedOrders.push(msg.order);
+      appendCallMsg("تم حفظ الطلب الأول ✓ الآن نكمّل الطلب الثاني...", "ai");
       break;
 
     case "error":
@@ -1281,14 +1305,12 @@ function renderCallScheduleCard(msg) {
 
 async function handleCallComplete(msg) {
   const order = msg.order || {};
-  // Send farewell response to Gemini
   sendFunctionResponse(msg.call_id, "complete_order", { result: "done" });
 
-  // Brief delay then close call + show summary
   setTimeout(() => {
     endCall();
-    if (order && Object.keys(order).length > 0) {
-      showSummary(order);
-    }
+    const allOrders = [...callSavedOrders, order].filter(o => o && Object.keys(o).length > 0);
+    callSavedOrders = [];
+    if (allOrders.length > 0) showSummary(allOrders);
   }, 3000);
 }

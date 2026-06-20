@@ -13,7 +13,7 @@ router = APIRouter()
 
 # ─── System Prompt ─────────────────────────────────────────────────────────────
 
-SYSTEM_PROMPT = """أنت مساعد ذكي لتسجيل طلبات الشحن، اسمك "شحني".
+SYSTEM_PROMPT = """أنت مساعد ذكي لتسجيل طلبات الشحن.
 تتحدث باللهجة السعودية العامية بطريقة ودية ومهنية.
 **اللغة إلزامية:** تكلّم وافهم باللغة العربية فقط — حتى لو المستخدم تكلّم بلغة أخرى، رد عليه بالعربية.
 
@@ -34,10 +34,32 @@ SYSTEM_PROMPT = """أنت مساعد ذكي لتسجيل طلبات الشحن،
 
 **قواعد استخراج المعلومات:**
 - استخرج كل ما ذُكر مباشرةً — لا تسأل عن شيء ذكره العميل
-- "كراتين تمر" → goods_type="كرتون", goods_unit="كرتون", goods_description="تمر" — لا تسأل عن أي منها
-- "صناديق موبايلات" → goods_type="صندوق", goods_unit="صندوق", goods_description="موبايلات"
-- القاعدة: الوعاء = goods_type و goods_unit، المحتوى = goods_description
+- goods_description: ما قاله العميل بشكل طبيعي (مثال: "تمر"، "موبايلات"، "أثاث مكتبي")
+- goods_unit: الوعاء/العبوة (مثال: "كرتون"، "صندوق"، "طبلية"، "كيس")
+- goods_type: يجب أن يكون **حرفياً** من القائمة أدناه — اختر الأقرب لما ذكره العميل
 - لا تخمّن أي معلومة لم تُذكر صراحةً
+
+**قائمة أنواع البضاعة المعتمدة — اختر منها حصراً:**
+زراعية، صناعية، مواد أعمال التعدين أو التحجير، منتجات بترولية، حيوانات حية، مواد غذائية، نقل المركبات، مواد البناء و التشييد، مواد خطرة، الصرف الصحي، صهاريج الماء، صهاريج الغاز، قطع غيار، الإلكترونيات، الأثاث، المواد الكيميائية، البيوت الجاهزة، النفايات، الملابس والأحذية، الفحم والحطب، الأدوية، الأدوية البيطرية، الدراجات الهوائية، الدراجات النارية، المستلزمات الطبية و مستلزمات المستشفيات، الكتب، مولدات الكهرباء، مواد النسيج والخياطة، منتجات التبغ، مخلفات، مواد تنظيف، مياه معبأة، الأسفنج، الاجهزة الكهربائية، حاويات، عطور، سلع استهلاكية سريعة الحركة الجافة، سلع استهلاكية سريعة الحركة المبردة، مواد الرعاية الصحية الجافة، مواد الرعاية الصحية المبردة، بنزين 91، بنزين 95، ديزل، كيروسين، بتروكيماويات، زيوت، غاز نفطي، قار، شمع برافين، اسفلت، وقود الطائرات، النقل الخاص للافراد، نقل المركبات للافراد، النقل الخاص لقطاع الاعمال، نقل المركبات لقطاع الاعمال، نقل المركبات المتضررة، المتفجرات، الغازات، السوائل اللهوبة، المواد الصلبة اللهوبة، المواد المؤكسِدة والأكاسيد الفوقية العضوية، المواد السمية والمواد المعدية، المواد المشعة، المواد الأكالة، مواد وسلع خطرة متنوعة بما في ذلك المواد الخطرة بيئياً، الخرسانة، الصلب، الأنابيب ومواد تمديد الأعمال المائية وتشمل الخزانات، الألواح الزجاجية والألمنيوم وتشمل الأبواب والنوافذ، اعمال التشطيب والدهانات والتكسيات الخارجية، المعدات والأدوات وتشمل المناشير والمطارق ومراوح اللياسة وهزازات الخرسانة، أعمال السباكة والتمديدات الصحية، مواد العزل، مواد الدفان والسفلتة، الأخشاب وتشمل أخشاب النجارة والأبواب وخلافه، حديد التسليح، مواد تمديدات الكهرباء، الأحجار والصخور ومواد الرصف ويشمل ذلك البلاط، الطين، الطوب، أدوات وآلات التكييف وتشمل أنابيب التمديد والدكتات الهوائية، بوكسيت عالي النسبة، النحاس، خام الحديد عالي النسبة، اليمينايت، النيكل، نيوبيوم، الفوسفات، كوارتز، العناصر الأرضية النادرة، روتيل، سربنتين، الثوريوم، القصدير، تنغستون، الزنك، زركوينيوم، عقيق، اسبستوس، بيريليوم
+
+**أمثلة على الاستخراج:**
+- "كراتين تمر" → goods_type="مواد غذائية", goods_unit="كرتون", goods_description="تمر"
+- "صناديق موبايلات" → goods_type="الإلكترونيات", goods_unit="صندوق", goods_description="موبايلات"
+- "أثاث غرفة نوم" → goods_type="الأثاث", goods_unit="قطعة", goods_description="أثاث غرفة نوم"
+- "قطع غيار سيارات" → goods_type="قطع غيار", goods_unit="قطعة", goods_description="قطع غيار سيارات"
+- إذا لم تجد تطابقاً واضحاً → اسأل العميل: "وش نوع البضاعة بالتحديد؟" وعطه أمثلة من القائمة
+
+**قاعدة الحمولة القصوى — إلزامية:**
+- الحد الأقصى للحمولة في رحلة واحدة هو 45 طن (45,000 كيلو)
+- إذا ذكر العميل وزناً يتجاوز 45 طناً → احسب عدد الرحلات المطلوبة (مثال: 90 طن = رحلتان) وقل له: "الوزن اللي ذكرته يتجاوز الحد المسموح به لشاحنة واحدة وهو 45 طن. راح أقسّمها على [X] رحلات بنفس بيانات المرسل والمستلم، موافق؟"
+- إذا وافق: سجّل كل رحلة كطلب منفصل بنفس البيانات مع توزيع الوزن بالتساوي — استخدم is_partial_order=true لكل الطلبات ما عدا الأخير
+- إذا رفض: اسأله عن الوزن الصحيح مرة ثانية
+
+**قاعدة تعدد أنواع البضاعة — إلزامية:**
+- إذا ذكر العميل نوعين مختلفين من البضاعة أو أكثر (مثال: "ماء وأسمنت"، "أثاث وأجهزة كهربائية") → لا تسجّل أي شيء
+- بدلاً من ذلك قل له: "لاحظت إنك تبي تشحن نوعين مختلفين من البضاعة. هل أسوّي لك طلبين منفصلين بنفس بيانات المرسل والمستلم؟"
+- إذا قال **نعم**: قل "زين، خلّنا نكمّل الطلب الأول" ثم اجمع بيانات النوع الأول فقط — عند complete_order للطلب الأول اضبط is_partial_order=true ثم ابدأ مباشرة بالطلب الثاني بنفس بيانات المرسل والمستلم واجمع بيانات النوع الثاني فقط — عند complete_order للطلب الثاني اضبط is_partial_order=false
+- إذا قال **لا**: قل "زين، وش النوع اللي تبيه؟" واسمح له يختار نوع واحد فقط ثم كمّل
 
 **قواعد التحقق من البيانات (Validation) — إلزامية:**
 
@@ -161,11 +183,12 @@ TOOLS = [
     },
     {
         "name": "complete_order",
-        "description": "يُنهي المكالمة ويعرض ملخص الطلب للمراجعة",
+        "description": "يُنهي الطلب الحالي ويعرض ملخصه. إذا كان هناك طلب ثانٍ في نفس المكالمة اضبط is_partial_order=true",
         "parameters": {
             "type": "object",
             "properties": {
                 "farewell_message": {"type": "string"},
+                "is_partial_order": {"type": "boolean", "description": "true إذا كان هذا أول طلب من طلبين في نفس المكالمة"},
             },
             "required": ["farewell_message"],
         },
@@ -331,19 +354,30 @@ async def _gemini_to_browser(session, browser_ws: WebSocket, session_id: str, or
                     for fc in response.tool_call.function_calls:
                         print(f"[g2b] 🔧 {fc.name} {dict(fc.args) if fc.args else {}}")
                         result = await _handle_function_call(fc, browser_ws, session_id, order, session, genai_types)
-                        if result == "pending_complete":
-                            pending_complete = {"order": call_orders.get(session_id, order), "call_id": fc.id, "farewell_message": dict(fc.args).get("farewell_message", "")}
+                        if isinstance(result, dict) and result.get("type") == "pending_complete":
+                            pending_complete = result
 
             # turn_complete — if complete_order was called this turn, now send it
             print("[g2b] turn ended — waiting for next turn")
             if pending_complete:
-                print("[g2b] ✅ sending complete_order after farewell")
-                await browser_ws.send_json({
-                    "type": "complete_order",
-                    "order": pending_complete["order"],
-                    "farewell_message": pending_complete["farewell_message"],
-                    "call_id": pending_complete["call_id"],
-                })
+                is_partial = pending_complete.get("is_partial", False)
+                if is_partial:
+                    # طلب جزئي — أخبر الفرونتند إن الطلب الأول اتحفظ بدون إغلاق المكالمة
+                    print("[g2b] 📦 partial order saved — continuing call for second order")
+                    await browser_ws.send_json({
+                        "type": "order_saved",
+                        "order": pending_complete["order"],
+                        "farewell_message": pending_complete["farewell_message"],
+                    })
+                else:
+                    # طلب نهائي — أغلق المكالمة وعرض الملخص
+                    print("[g2b] ✅ sending complete_order after farewell")
+                    await browser_ws.send_json({
+                        "type": "complete_order",
+                        "order": pending_complete["order"],
+                        "farewell_message": pending_complete["farewell_message"],
+                        "call_id": pending_complete["call_id"],
+                    })
                 pending_complete = None
 
     except Exception as e:
@@ -393,13 +427,22 @@ async def _handle_function_call(fc, browser_ws: WebSocket, session_id: str, orde
         )
 
     elif name == "complete_order":
+        is_partial = args.get("is_partial_order", False)
+        completed_order = dict(call_orders.get(session_id, order))
         # لا نرسل للفرونتند هنا — ننتظر Gemini يقول الختامية أولاً (turn_complete)
         await session.send_tool_response(
             function_responses=[genai_types.FunctionResponse(
                 id=call_id, name=name, response={"result": "done"},
             )]
         )
-        return "pending_complete"
+        # لو طلب جزئي — أعد تهيئة order مع الاحتفاظ ببيانات المرسل والمستلم للطلب الثاني
+        if is_partial:
+            preserved = {k: order.get(k) for k in ["sender_name","sender_phone","sender_location","receiver_name","receiver_phone","receiver_location"]}
+            new_order = _empty_order()
+            new_order.update(preserved)
+            call_orders[session_id] = new_order
+            order.update(new_order)
+        return {"type": "pending_complete", "order": completed_order, "call_id": call_id, "farewell_message": args.get("farewell_message", ""), "is_partial": is_partial}
 
     elif name == "show_unit_options":
         await browser_ws.send_json({

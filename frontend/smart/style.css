@@ -737,6 +737,22 @@ header .subtitle {
   padding: 10px 18px 4px;
 }
 
+.summary-order-label {
+  background: var(--primary);
+  color: #fff;
+  font-size: 0.82rem;
+  font-weight: 700;
+  padding: 6px 18px;
+  letter-spacing: 0.04em;
+}
+
+.summary-order-divider {
+  height: 6px;
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
 /* ─── Call button in header ─── */
 .btn-call {
   margin-left: auto;
