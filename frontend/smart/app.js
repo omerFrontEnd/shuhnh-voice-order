@@ -827,7 +827,7 @@ const endCallBtn     = document.getElementById("end-call-btn");
 const callStatus     = document.getElementById("call-status");
 const callWave       = document.getElementById("call-wave");
 const callMicInd     = document.getElementById("call-mic-indicator");
-const callTranscript = document.getElementById("call-transcript");
+const callMessages   = document.getElementById("call-messages");
 const callCards      = document.getElementById("call-cards");
 const callRings      = document.getElementById("call-rings");
 
@@ -843,6 +843,30 @@ let callScriptProc   = null;
 let callSourceNode   = null;
 let callWorkletNode  = null;
 
+// ── Call messages ──────────────────────────────────────────────
+function appendCallMsg(text, role) {
+  // role: "ai" | "user"
+  // تحديث آخر رسالة بدلاً من إضافة رسالة جديدة لنفس المتكلم (streaming)
+  const last = callMessages.lastElementChild;
+  if (last && last.dataset.role === role) {
+    last.querySelector(".call-msg-bubble").textContent = text;
+  } else {
+    const wrap = document.createElement("div");
+    wrap.className = `call-msg ${role}`;
+    wrap.dataset.role = role;
+    const label = document.createElement("div");
+    label.className = "call-msg-label";
+    label.textContent = role === "ai" ? "شحني" : "أنت";
+    const bubble = document.createElement("div");
+    bubble.className = "call-msg-bubble";
+    bubble.textContent = text;
+    wrap.appendChild(label);
+    wrap.appendChild(bubble);
+    callMessages.appendChild(wrap);
+  }
+  callMessages.scrollTop = callMessages.scrollHeight;
+}
+
 // ── Open call overlay ──────────────────────────────────────────
 callBtn.addEventListener("click", startCall);
 endCallBtn.addEventListener("click", endCall);
@@ -850,12 +874,15 @@ endCallBtn.addEventListener("click", endCall);
 async function startCall() {
   callSessionId = sessionId || ("call_" + Date.now());
 
+  // تأكد من تحميل Google Maps قبل بدء المكالمة
+  if (window._googleMapsKey && !mapsLoaded) loadGoogleMaps(window._googleMapsKey);
+
   // Show overlay
   callOverlay.classList.remove("hidden");
   callBtn.classList.add("in-call");
   callStatus.textContent = "جارٍ الاتصال...";
   callCards.innerHTML = "";
-  callTranscript.textContent = "";
+  callMessages.innerHTML = "";
   callWave.classList.add("hidden");
   callMicInd.classList.add("hidden");
   callRings.classList.remove("hidden");
@@ -865,8 +892,8 @@ async function startCall() {
   callWs.binaryType = "arraybuffer";
 
   callWs.onopen = () => {
-    callStatus.textContent = "متصل — شحني معك";
-    callRings.classList.add("hidden");
+    callStatus.textContent = "جارٍ التحضير...";
+    callRings.classList.remove("hidden");
     startCallMic();
   };
 
@@ -882,11 +909,13 @@ async function startCall() {
     }
   };
 
-  callWs.onerror = () => {
+  callWs.onerror = (e) => {
+    console.error("[callWs] error:", e);
     callStatus.textContent = "خطأ في الاتصال";
   };
 
-  callWs.onclose = () => {
+  callWs.onclose = (e) => {
+    console.warn("[callWs] closed — code:", e.code, "reason:", e.reason);
     callStatus.textContent = "انتهت المكالمة";
     stopCallMic();
   };
@@ -912,10 +941,27 @@ function handleCallMessage(msg) {
     case "connected":
       break;
 
+    case "ready":
+      callStatus.textContent = "قل \"مرحبا\" للبدء";
+      callRings.classList.add("hidden");
+      callMicInd.classList.remove("hidden");
+      // بعد 3 ثوان ارجع للحالة العادية
+      setTimeout(() => {
+        callStatus.textContent = "متصل — شحني معك";
+        callMicInd.classList.add("hidden");
+      }, 3000);
+      break;
+
     case "transcript":
-      callTranscript.textContent = msg.text;
+      appendCallMsg(msg.text, "ai");
       callWave.classList.remove("hidden");
       callMicInd.classList.add("hidden");
+      break;
+
+    case "user_transcript":
+      appendCallMsg(msg.text, "user");
+      callMicInd.classList.remove("hidden");
+      callWave.classList.add("hidden");
       break;
 
     case "show_map":
@@ -1023,18 +1069,21 @@ let callPlayCtx = null;
 
 function playPcmChunk(arrayBuffer) {
   if (!callPlayCtx) callPlayCtx = new AudioContext({ sampleRate: 24000 });
+  if (callPlayCtx.state === "suspended") callPlayCtx.resume();
 
-  const int16 = new Int16Array(arrayBuffer);
-  const float32 = new Float32Array(int16.length);
-  for (let i = 0; i < int16.length; i++) {
-    float32[i] = int16[i] / 32768.0;
+  try {
+    const int16 = new Int16Array(arrayBuffer);
+    const float32 = new Float32Array(int16.length);
+    for (let i = 0; i < int16.length; i++) {
+      float32[i] = int16[i] / 32768.0;
+    }
+    const audioBuffer = callPlayCtx.createBuffer(1, float32.length, 24000);
+    audioBuffer.copyToChannel(float32, 0);
+    callAudioQueue.push(audioBuffer);
+    if (!callPlaying) drainAudioQueue();
+  } catch (err) {
+    console.error("[playPcmChunk] error:", err);
   }
-
-  const audioBuffer = callPlayCtx.createBuffer(1, float32.length, 24000);
-  audioBuffer.copyToChannel(float32, 0);
-
-  callAudioQueue.push(audioBuffer);
-  if (!callPlaying) drainAudioQueue();
 }
 
 function drainAudioQueue() {
@@ -1056,6 +1105,8 @@ function renderCallMapCard(msg) {
   const callId  = msg.call_id;
   const label   = FIELD_LABELS[field] || field;
 
+  console.log("[renderCallMapCard] field:", field, "address:", address, "mapsLoaded:", mapsLoaded, "key:", window._googleMapsKey ? "present" : "MISSING");
+
   const wrap = document.createElement("div");
   wrap.className = "chat-card map-card";
   wrap.innerHTML = `
@@ -1075,6 +1126,7 @@ function renderCallMapCard(msg) {
   let chosenLat, chosenLng, chosenAddr;
 
   function doInit() {
+    console.log("[renderCallMapCard] doInit — google.maps available:", typeof google !== "undefined");
     const defaultCoords = { lat: 24.7136, lng: 46.6753 }; // الرياض
     const map = new google.maps.Map(mapEl, {
       center: defaultCoords, zoom: 13,
@@ -1097,6 +1149,7 @@ function renderCallMapCard(msg) {
 
     // Geocode the address
     geocoder.geocode({ address: address + "، السعودية" }, (results, status) => {
+      console.log("[renderCallMapCard] geocode status:", status);
       if (status === "OK" && results[0]) {
         const loc = results[0].geometry.location;
         map.setCenter(loc); map.setZoom(15);
@@ -1106,8 +1159,13 @@ function renderCallMapCard(msg) {
     });
   }
 
-  if (mapsLoaded) doInit();
-  else pendingMapInits.push(doInit);
+  if (mapsLoaded) {
+    doInit();
+  } else {
+    // حمّل Maps إذا كان المفتاح متاحاً
+    if (window._googleMapsKey) loadGoogleMaps(window._googleMapsKey);
+    pendingMapInits.push(doInit);
+  }
 
   submitBtn.addEventListener("click", () => {
     submitBtn.disabled = true;
@@ -1228,8 +1286,7 @@ async function handleCallComplete(msg) {
   // Brief delay then close call + show summary
   setTimeout(() => {
     endCall();
-    // Populate session order and show summary
-    if (sessionId && order) {
+    if (order && Object.keys(order).length > 0) {
       showSummary(order);
     }
   }, 3000);
