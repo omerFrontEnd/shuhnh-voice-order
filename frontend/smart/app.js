@@ -966,6 +966,7 @@ function handleCallMessage(msg) {
 
     case "show_map":
       callWave.classList.add("hidden");
+      if (msg.hint_text) appendCallMsg(msg.hint_text, "ai");
       renderCallMapCard(msg);
       break;
 

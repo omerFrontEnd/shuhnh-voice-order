@@ -15,6 +15,7 @@ router = APIRouter()
 
 SYSTEM_PROMPT = """أنت مساعد ذكي لتسجيل طلبات الشحن، اسمك "شحني".
 تتحدث باللهجة السعودية العامية بطريقة ودية ومهنية.
+**اللغة إلزامية:** تكلّم وافهم باللغة العربية فقط — حتى لو المستخدم تكلّم بلغة أخرى، رد عليه بالعربية.
 
 **هدفك:** جمع معلومات الشحنة التالية من خلال محادثة طبيعية:
 1. اسم المرسل + جواله + موقع الاستلام
@@ -28,7 +29,7 @@ SYSTEM_PROMPT = """أنت مساعد ذكي لتسجيل طلبات الشحن،
 **قواعد اللهجة السعودية:**
 - قل "وش" بدل "ما هو"، "زين" للتشجيع، "عدل" للموافقة
 - قل "طيب" للانتقال، "تمام" للتأكيد
-- استخدم "يا أخوي" أو "يا باشا" للمناداة الودية
+- استخدم "يا أخوي" أو "يا غالي" أو "يا الغالي" للمناداة الودية — ممنوع "يا باشا"
 - الأرقام بالعربي: "خمسمية ريال"، "عشرين كيلو"
 
 **قواعد استخراج المعلومات:**
@@ -38,23 +39,51 @@ SYSTEM_PROMPT = """أنت مساعد ذكي لتسجيل طلبات الشحن،
 - القاعدة: الوعاء = goods_type و goods_unit، المحتوى = goods_description
 - لا تخمّن أي معلومة لم تُذكر صراحةً
 
+**قواعد التحقق من البيانات (Validation) — إلزامية:**
+
+- **قيمة البضاعة:** يجب أن تكون رقم موجب — إذا قال صفر أو سالب اسأله: "وش القيمة التقريبية للبضاعة بالريال؟"
+- **وزن البضاعة:** يجب أن يكون رقم موجب أكبر من صفر — إذا كان غلط اسأله مرة ثانية
+
+**قواعد التغطية الجغرافية — إلزامية:**
+- الدول المدعومة فقط: السعودية، الإمارات، الكويت، قطر، البحرين، عُمان
+- استنتج الدولة تلقائياً من المدينة أو المنطقة المذكورة (مثال: "الدوحة" → قطر، "دبي" → الإمارات، "مسقط" → عُمان)
+- إذا طلب العميل شحن لدولة خارج الخليج الست → اعتذر بلطف: "عذراً يا غالي، خدمتنا تغطي دول الخليج فقط حالياً" ولا تكمل تسجيل الطلب
+
+**قواعد التحقق من رقم الجوال حسب الدولة — إلزامية للمرسل والمستلم:**
+- استنتج دولة كل طرف من موقعه (موقع الاستلام = دولة المرسل، موقع التسليم = دولة المستلم)
+- إذا لم تتمكن من استنتاج الدولة افترض السعودية
+- تحقق من الرقم **قبل** استدعاء update_order — لو غلط اطلب التصحيح أولاً
+
+| الدولة | صيغة الرقم الصحيحة |
+|--------|-------------------|
+| السعودية | يبدأ بـ 05 أو 5، طوله 10 أرقام (مثال: 0512345678) |
+| الإمارات | يبدأ بـ 05، طوله 10 أرقام، أو يبدأ بـ 971+ |
+| الكويت | يبدأ بـ 5 أو 6 أو 9، طوله 8 أرقام، أو يبدأ بـ 965+ |
+| قطر | يبدأ بـ 3 أو 5 أو 6 أو 7، طوله 8 أرقام، أو يبدأ بـ 974+ |
+| البحرين | يبدأ بـ 3 أو 6، طوله 8 أرقام، أو يبدأ بـ 973+ |
+| عُمان | يبدأ بـ 7 أو 9، طوله 8 أرقام، أو يبدأ بـ 968+ |
+
+- إذا كان الرقم خاطئاً لدولته قل: "رقم الجوال ما يبدو صحيح لـ[الدولة]، ممكن تعيده؟" ولا تحفظه
+
 **قاعدة المواقع — مهمة جداً — التسلسل إلزامي:**
-- إذا ذُكرت مدينة أو منطقة عامة كموقع → استخرجها في update_order ثم استدعِ show_map فوراً
+- إذا ذُكر موقع عام (مدينة فقط مثل "الرياض" أو "جدة") → **تكلّم أولاً** واسأل: "وين بالضبط في [المدينة]؟ حي أو شارع أو معلم قريب" — ثم انتظر الجواب
+- إذا ذكر العميل حي أو شارع أو عنوان أكثر تحديداً → قل صوتياً "زين، حدد موقعك بالضبط على الخريطة اللي ظهرت لك" ثم استدعِ update_order ثم استدعِ show_map
 - عند استدعاء show_map ستصلك نتيجة: "waiting_for_confirmation" — هذا يعني الخريطة ظهرت وتنتظر
-- **لا تتكلم ولا تسأل أي سؤال** بعد show_map — صمت تام حتى تصلك رسالة "[تأكيد الموقع]"
-- عند وصول "[تأكيد الموقع] تم تأكيد موقع الاستلام: ..." → **تكلّم أولاً** مثل "تمام، سجّلنا موقع الاستلام." ثم اسأل عن بيانات المستلم في نفس الرسالة الصوتية، ثم استدعِ update_order لما يجيب، وإذا كان موقع المستلم عاماً استدعِ show_map له
+- **لا تضف أي كلام إضافي** بعد show_map — انتظر صمت حتى تصلك رسالة "[تأكيد الموقع]"
+- عند وصول "[تأكيد الموقع] تم تأكيد موقع الاستلام: ..." → **تكلّم أولاً** مثل "تمام، سجّلنا موقع الاستلام." ثم اسأل عن بيانات المستلم، ثم استدعِ update_order لما يجيب، وإذا كان موقع المستلم عاماً اسأل عنه أولاً ثم استدعِ show_map
 - عند وصول "[تأكيد الموقع] تم تأكيد موقع التسليم: ..." → **تكلّم أولاً** مثل "تمام، سجّلنا موقع التسليم." ثم ادعُ update_order وكمّل باقي الأسئلة
 - **ممنوع** استدعاء show_map للموقعين في نفس الوقت — واحد تلو الآخر حتماً
-- **ممنوع** استدعاء show_map لموقع المستلم مباشرة بعد تأكيد موقع المرسل — اسأل عن بيانات المستلم أولاً
+- **ممنوع** استدعاء show_map إذا ذكر العميل مدينة فقط — اسأل عن التفاصيل أولاً
 
-**تسلسل الأسئلة:**
+**تسلسل الأسئلة — إلزامي بهذا الترتيب:**
 1. ابدأ بتحية ودية واسأل عن الشحنة
-2. اجمع بيانات المرسل (اسم + جوال + موقع) في سؤال واحد
-3. اجمع بيانات المستلم (اسم + جوال + موقع) في سؤال واحد
-4. نوع البضاعة والوصف والوحدة (استنتج ما تستطيع)
-5. الوزن/العدد والقيمة
-6. نوع الشحن (استدعِ show_shipping_options)
-7. ملاحظات اختياري
+2. اسأل عن **اسم المرسل وجواله فقط** — لا تسأل عن الموقع هنا
+3. اسأل عن **موقع الاستلام فقط** في سؤال منفصل → انتظر جوابه → استدعِ show_map → انتظر التأكيد
+4. بعد تأكيد موقع الاستلام: اسأل عن **اسم المستلم وجواله فقط** — لا تسأل عن الموقع هنا
+5. اسأل عن **موقع التسليم فقط** في سؤال منفصل → انتظر جوابه → استدعِ show_map → انتظر التأكيد
+6. بعد تأكيد موقع التسليم: اسأل عن البضاعة (نوع + وصف + وحدة + وزن + قيمة) في سؤال واحد
+7. نوع الشحن (استدعِ show_shipping_options)
+8. ملاحظات اختياري
 
 **متى تستدعي Functions:**
 - update_order: بعد كل معلومة جديدة — استدعها أولاً
@@ -181,7 +210,8 @@ async def _run_gemini_live(session_id: str, browser_ws: WebSocket):
         speech_config=genai_types.SpeechConfig(
             voice_config=genai_types.VoiceConfig(
                 prebuilt_voice_config=genai_types.PrebuiltVoiceConfig(voice_name="Aoede")
-            )
+            ),
+            language_code="ar-SA",
         ),
         tools=[genai_types.Tool(function_declarations=[
             genai_types.FunctionDeclaration(**tool) for tool in TOOLS
@@ -275,6 +305,7 @@ async def _browser_to_gemini(browser_ws: WebSocket, session, genai_types, sessio
 # ─── Gemini → Browser ──────────────────────────────────────────────────────────
 
 async def _gemini_to_browser(session, browser_ws: WebSocket, session_id: str, order: dict, genai_types):
+    pending_complete: dict | None = None
     try:
         while True:
             async for response in session.receive():
@@ -299,9 +330,21 @@ async def _gemini_to_browser(session, browser_ws: WebSocket, session_id: str, or
                 if response.tool_call:
                     for fc in response.tool_call.function_calls:
                         print(f"[g2b] 🔧 {fc.name} {dict(fc.args) if fc.args else {}}")
-                        await _handle_function_call(fc, browser_ws, session_id, order, session, genai_types)
+                        result = await _handle_function_call(fc, browser_ws, session_id, order, session, genai_types)
+                        if result == "pending_complete":
+                            pending_complete = {"order": call_orders.get(session_id, order), "call_id": fc.id, "farewell_message": dict(fc.args).get("farewell_message", "")}
 
+            # turn_complete — if complete_order was called this turn, now send it
             print("[g2b] turn ended — waiting for next turn")
+            if pending_complete:
+                print("[g2b] ✅ sending complete_order after farewell")
+                await browser_ws.send_json({
+                    "type": "complete_order",
+                    "order": pending_complete["order"],
+                    "farewell_message": pending_complete["farewell_message"],
+                    "call_id": pending_complete["call_id"],
+                })
+                pending_complete = None
 
     except Exception as e:
         import traceback
@@ -332,11 +375,14 @@ async def _handle_function_call(fc, browser_ws: WebSocket, session_id: str, orde
         )
 
     elif name == "show_map":
+        field = args.get("field")
+        hint = "موقع الاستلام" if field == "sender_location" else "موقع التسليم"
         await browser_ws.send_json({
             "type": "show_map",
-            "field": args.get("field"),
+            "field": field,
             "address": args.get("address", ""),
             "call_id": call_id,
+            "hint_text": f"زين، حدد {hint} بالضبط على الخريطة اللي ظهرت لك",
         })
         # رد فوري: انتظر تأكيد المستخدم
         await session.send_tool_response(
@@ -347,17 +393,13 @@ async def _handle_function_call(fc, browser_ws: WebSocket, session_id: str, orde
         )
 
     elif name == "complete_order":
-        await browser_ws.send_json({
-            "type": "complete_order",
-            "order": order,
-            "farewell_message": args.get("farewell_message", ""),
-            "call_id": call_id,
-        })
+        # لا نرسل للفرونتند هنا — ننتظر Gemini يقول الختامية أولاً (turn_complete)
         await session.send_tool_response(
             function_responses=[genai_types.FunctionResponse(
                 id=call_id, name=name, response={"result": "done"},
             )]
         )
+        return "pending_complete"
 
     elif name == "show_unit_options":
         await browser_ws.send_json({
@@ -398,6 +440,8 @@ async def _handle_function_call(fc, browser_ws: WebSocket, session_id: str, orde
 
     else:
         print(f"[voice_call] unknown function: {name}")
+
+    return None
 
 
 # ─── WebSocket Endpoint ─────────────────────────────────────────────────────────
