@@ -290,6 +290,19 @@ async def _browser_to_gemini(browser_ws: WebSocket, session, genai_types, sessio
             elif msg.get("text"):
                 data = json.loads(msg["text"])
 
+                # User info sent at call start — inject into Gemini as context
+                if data.get("type") == "user_info":
+                    name = data.get("name", "")
+                    phone = data.get("phone", "")
+                    if name:
+                        context = f"[معلومات المستخدم المسجّل] اسمه: {name}"
+                        if phone:
+                            context += f"، رقم جواله: {phone}"
+                        context += ". حيّه باسمه واسأله إذا هو المرسل أم شخص آخر يرسل نيابةً عنه. إذا كان هو المرسل عبّئ اسمه ورقمه تلقائياً."
+                        await session.send_realtime_input(text=context)
+                        print(f"[b2g] 👤 user_info injected: {name}")
+                    continue
+
                 if data.get("type") == "function_response":
                     name   = data["name"]
                     call_id = data["call_id"]
