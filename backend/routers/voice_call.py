@@ -297,10 +297,14 @@ async def _browser_to_gemini(browser_ws: WebSocket, session, genai_types, sessio
                     name = data.get("name", "")
                     phone = data.get("phone", "")
                     if name:
-                        context = f"[معلومات المستخدم المسجّل] اسمه: {name}"
-                        if phone:
-                            context += f"، رقم جواله: {phone}"
-                        context += ". حيّه باسمه واسأله إذا هو المرسل أم شخص آخر يرسل نيابةً عنه. إذا كان هو المرسل عبّئ اسمه ورقمه تلقائياً."
+                        context = (
+                            f"[معلومات المستخدم المسجّل] اسمه: {name}"
+                            + (f"، رقم جواله: {phone}" if phone else "")
+                            + f". لا تحيّه باسمه — فقط ابدأ المحادثة بشكل طبيعي."
+                            + f" عندما تحتاج اسم المرسل ورقمه، اسأله أولاً: 'هل أنت المرسل؟'"
+                            + f" إذا قال نعم: قل له 'سيتم استخدام اسمك ورقمك المحفوظَين لدينا' ثم استدعِ update_order باسمه '{name}' ورقمه '{phone}' مباشرةً بدون ما تسأله عنهم."
+                            + f" إذا قال لا: اسأله عن اسم المرسل ورقم جواله."
+                        )
                         await session.send_realtime_input(text=context)
                         print(f"[b2g] 👤 user_info injected: {name}")
                     continue
