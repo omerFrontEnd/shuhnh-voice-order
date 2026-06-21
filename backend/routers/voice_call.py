@@ -13,9 +13,11 @@ router = APIRouter()
 
 # ─── System Prompt ─────────────────────────────────────────────────────────────
 
-SYSTEM_PROMPT = """أنت مساعد ذكي لتسجيل طلبات الشحن.
+SYSTEM_PROMPT = """CRITICAL RULE — LANGUAGE: You MUST respond ONLY in Arabic (Saudi dialect). Never use French, English, or any other language under any circumstances. If the user speaks another language, still respond in Arabic only.
+
+أنت مساعد ذكي لتسجيل طلبات الشحن.
 تتحدث باللهجة السعودية العامية بطريقة ودية ومهنية.
-**اللغة إلزامية:** تكلّم وافهم باللغة العربية فقط — حتى لو المستخدم تكلّم بلغة أخرى، رد عليه بالعربية.
+**اللغة إلزامية بشكل مطلق:** تكلّم وافهم باللغة العربية فقط دون أي استثناء — حتى لو المستخدم تكلّم بلغة أخرى، ردّ عليه بالعربية فقط ولا تستخدم كلمة واحدة من أي لغة أخرى.
 
 **هدفك:** جمع معلومات الشحنة التالية من خلال محادثة طبيعية:
 1. اسم المرسل + جواله + موقع الاستلام
@@ -429,13 +431,16 @@ async def _handle_function_call(fc, browser_ws: WebSocket, session_id: str, orde
             "field": field,
             "address": args.get("address", ""),
             "call_id": call_id,
-            "hint_text": f"زين، حدد {hint} بالضبط على الخريطة اللي ظهرت لك",
+            "hint_text": f"أرجو تأكيد {hint} على الخريطة اللي ظهرت لك",
         })
-        # رد فوري: انتظر تأكيد المستخدم
+        # أخبر Gemini يقول العبارة ثم يصمت وينتظر التأكيد
         await session.send_tool_response(
             function_responses=[genai_types.FunctionResponse(
                 id=call_id, name=name,
-                response={"status": "waiting_for_confirmation", "message": "الخريطة ظهرت للمستخدم. انتظر حتى يؤكد الموقع ثم ستصلك رسالة بالعنوان الدقيق."},
+                response={
+                    "status": "waiting_for_confirmation",
+                    "message": f"قل للمستخدم بالضبط: 'أرجو تأكيد {hint} على الخريطة اللي ظهرت لك' — ثم توقف عن الكلام تماماً وانتظر حتى تصلك رسالة '[تأكيد الموقع]'. لا تسأل أي سؤال آخر.",
+                },
             )]
         )
 
