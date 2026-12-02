@@ -8,7 +8,7 @@ def _get_model():
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY غير موجود في ملف .env")
     genai.configure(api_key=api_key)
-    return genai.GenerativeModel("gemini-2.5-flash")
+    return genai.GenerativeModel(os.getenv("TEXT_MODEL", "gemini-3.8-flash"))
 
 EXTRACTION_PROMPT = """
 أنت نظام استخراج بيانات لطلبات الشحن. مهمتك استخراج المعلومات وإرجاعها كـ JSON صارم.
@@ -113,7 +113,93 @@ def extract_order_fields(text: str) -> dict:
     return _parse_json(response.text)
 
 
-TRANSCRIBE_PROMPT = "انسخ هذا الصوت العربي نصاً حرفياً. الأرقام اكتبها بالأرقام وليس بالحروف (مثال: 0501234567 وليس صفر خمسة...):"
+TRANSCRIBE_PROMPT = """انسخ هذا الصوت العربي نصاً حرفياً، مع تطبيق قواعد الأرقام التالية بدقة:
+
+1. حوّل كل رقم منطوق إلى أرقام إنجليزية (0-9)، سواء نُطق بالفصحى أو باللهجة الدارجة أو مختلطاً مع أرقام.
+2. اللهجة الخليجية/الدارجة للأرقام — عامِلها كلها كأرقام:
+   صفر/زيرو=0 · واحد/وحده=1 · اثنين/ثنين/اثنينِ=2 · ثلاثة/ثلاث/تلاتة=3 · أربعة/اربع/اربعه=4 ·
+   خمسة/خمس/خمسه=5 · ستة/ست/سته=6 · سبعة/سبع/سبعه=7 · ثمانية/ثمان/ثمنية/ثمنيه=8 · تسعة/تسع/تسعه=9 · عشرة=10
+3. أرقام الجوال: اجمع الأرقام المتتابعة في سلسلة واحدة متصلة بدون فراغات ولا فواصل (مثال: قال «صفر تسعة خمسة واحد اثنين ثلاثة أربعة خمسة ستة سبعة» → اكتب 0951234567).
+   وإن نطق بعضها أرقاماً وبعضها كلمات («0 تسع 5») فحوّل الكل ودمجها: 095.
+4. الأعداد المركّبة للقيم والأوزان حوّلها أيضاً: «خمسة وعشرين»=25 · «مية»/«مئة»=100 · «ألفين»=2000 · «ألف وخمسمية»=1500.
+5. لا تكتب أي رقم بالحروف إطلاقاً. باقي الكلام انسخه كما هو حرفياً.
+
+النص:"""
+
+
+# ── تطبيع الأرقام (شبكة أمان حتمية بعد النسخ الصوتي) ──────────────────────────
+_AR_INDIC = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
+# كلمة رقمية مفردة → خانة واحدة (يشمل الفصحى وتنويعات اللهجة)
+_DIGIT_WORDS = {
+    "صفر": "0", "زيرو": "0",
+    "واحد": "1", "وحده": "1", "واحده": "1", "وحدة": "1",
+    "اثنين": "2", "إثنين": "2", "ثنين": "2", "اثنان": "2",
+    "ثلاثة": "3", "ثلاث": "3", "تلاتة": "3", "ثلاثه": "3", "تلاته": "3",
+    "أربعة": "4", "اربعة": "4", "اربع": "4", "أربع": "4", "اربعه": "4", "أربعه": "4",
+    "خمسة": "5", "خمس": "5", "خمسه": "5",
+    "ستة": "6", "ست": "6", "سته": "6",
+    "سبعة": "7", "سبع": "7", "سبعه": "7",
+    "ثمانية": "8", "ثمان": "8", "ثمنية": "8", "ثمنيه": "8", "ثمانيه": "8",
+    "تسعة": "9", "تسع": "9", "تسعه": "9",
+}
+
+
+def normalize_digits(text: str | None) -> str | None:
+    """يحوّل الأرقام الهندية-العربية (٠-٩) إلى إنجليزية (0-9)."""
+    if not text:
+        return text
+    return text.translate(_AR_INDIC)
+
+
+GCC_CC = ("966", "971", "965", "974", "973", "968")
+
+def phone_status(value: str | None) -> str:
+    """يفحص رقم الجوال بعد التطبيع. يُعيد: ok | missing | incomplete | fake.
+    السعودية: 10 خانات تبدأ بـ 05. الخليج: 8 خانات محلية أو برمز الدولة."""
+    d = normalize_phone(value) or ""
+    if not d:
+        return "missing"
+    if d.startswith("00"):
+        d = d[2:]
+    for cc in GCC_CC:
+        if d.startswith(cc):
+            d = d[len(cc):]
+            break
+    if d.startswith("5") and len(d) == 9:      # 5XXXXXXXX → 05XXXXXXXX
+        d = "0" + d
+    core = d[2:] if d.startswith("05") else d
+    # رقم وهمي: كل الخانات متطابقة أو شبه أصفار (مثل 0500000000)
+    if core and (len(set(core)) <= 1 or core.count("0") >= len(core) - 1):
+        return "fake"
+    if len(d) == 10 and d.startswith("05"):
+        return "ok"
+    if len(d) == 8 and not d.startswith("0"):  # محلي خليجي
+        return "ok"
+    return "incomplete"
+
+
+def normalize_phone(value: str | None) -> str | None:
+    """يعيد بناء رقم الجوال من نص قد يخلط أرقاماً وكلمات دارجة → سلسلة أرقام متصلة.
+    مثال: "0 تسع 5" → "095" ، "٠٥٠١٢٣٤٥٦٧" → "0501234567"."""
+    if not value:
+        return value
+    txt = normalize_digits(str(value))
+    out: list[str] = []
+    # نمرّ على كل رمز: الأرقام تُبقى، والكلمات الرقمية تُحوَّل، وغيرها يُتجاهل
+    token = ""
+    for ch in txt + " ":
+        if ch.isdigit():
+            out.append(ch)
+            token = ""
+        elif ch.isalpha() or ch in "ًٌٍَُِّْ":
+            token += ch
+        else:
+            if token in _DIGIT_WORDS:
+                out.append(_DIGIT_WORDS[token])
+            token = ""
+    digits = "".join(out)
+    return digits or None
 
 
 def extract_order_from_audio(audio_bytes: bytes, mime_type: str = "audio/webm") -> tuple[str, dict]:

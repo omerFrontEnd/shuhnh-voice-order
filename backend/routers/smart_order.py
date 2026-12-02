@@ -6,7 +6,17 @@ from fastapi import APIRouter, HTTPException, UploadFile, File, Form
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 from typing import Optional
-from services.gemini import suggest_units, extract_order_from_audio, extract_answer_from_audio, TRANSCRIBE_PROMPT
+from services.gemini import suggest_units, extract_order_from_audio, extract_answer_from_audio, TRANSCRIBE_PROMPT, normalize_phone, phone_status
+
+
+def _apply_updates(order: dict, updated_fields: dict) -> None:
+    """يطبّق الحقول المحدَّثة على الطلب، مع تطبيع أرقام الجوال (دارجة/مختلطة → أرقام)."""
+    for field, value in updated_fields.items():
+        if field not in order or value is None:
+            continue
+        if field in ("sender_phone", "receiver_phone"):
+            value = normalize_phone(value)
+        order[field] = value
 from services.places import search_place, build_location_question
 
 router = APIRouter(prefix="/api/smart", tags=["smart-order"])
@@ -21,11 +31,17 @@ EMPTY_ORDER = {
     "receiver_name": None,
     "receiver_phone": None,
     "receiver_location": None,
+    "invoice_name_type": None,   # اسم الفاتورة: "شخصي" أو "شركة"
     "goods_type": None,
     "goods_description": None,
     "goods_unit": None,
     "goods_weight": None,
     "goods_value": None,
+    "vehicle_type": None,        # نوع المركبة المناسبة
+    "vehicle_count": None,       # عدد المركبات المطلوبة
+    "round_trip": None,          # "ذهاب فقط" أو "ذهاب وعودة"
+    "recurring": None,           # "لمرة واحدة" أو "يومية/متكررة"
+    "port_permit": None,         # عند الموانئ: من يتحمّل الترخيص/الفسح
     "shipping_type": None,
     "notes": None,
 }
@@ -37,11 +53,17 @@ FIELD_LABELS = {
     "receiver_name": "اسم المستلم",
     "receiver_phone": "جوال المستلم",
     "receiver_location": "موقع التسليم",
+    "invoice_name_type": "اسم الفاتورة (شخصي/شركة)",
     "goods_type": "نوع البضاعة",
     "goods_description": "وصف البضاعة",
     "goods_unit": "وحدة البضاعة",
     "goods_weight": "وزن البضاعة",
     "goods_value": "قيمة البضاعة",
+    "vehicle_type": "نوع المركبة",
+    "vehicle_count": "عدد المركبات",
+    "round_trip": "ذهاب/عودة",
+    "recurring": "التكرار",
+    "port_permit": "الترخيص (ميناء)",
     "shipping_type": "نوع الشحن",
     "notes": "ملاحظات",
 }
@@ -50,8 +72,17 @@ MANDATORY_FIELDS = [
     "sender_name", "sender_phone", "sender_location",
     "receiver_name", "receiver_phone", "receiver_location",
     "goods_type", "goods_description", "goods_unit", "goods_weight", "goods_value",
+    "vehicle_type", "vehicle_count", "round_trip",
     "shipping_type",
 ]
+
+# سعات المركبات التقريبية (طن) — لكشف تجاوز الحمولة واقتراح التقسيم/المركبة المناسبة
+VEHICLE_CAPACITY = {
+    "دباب": 0.5, "دينا": 3.5, "نص نقل": 5, "لوري": 8,
+    "شاحنة": 25, "تريلا": 25, "قلاب": 25, "سطحة": 10,
+    "ثلاجة": 20, "براد": 20, "صهريج": 30, "جوانب": 25,
+}
+MAX_TRUCK_TON = 45  # الحد الأقصى لحمولة رحلة واحدة
 
 WEIGHT_UNITS = {"كيلو", "كيلوغرام", "كيلوجرام", "طن"}
 VOLUME_UNITS = {"متر مكعب"}
@@ -68,7 +99,7 @@ def get_weight_mode(unit: str | None) -> str:
     return "estimate"
 
 
-SMART_PROMPT_TEMPLATE = """أنت نظام استخراج بيانات ذكي لطلبات الشحن.
+SMART_PROMPT_TEMPLATE = """أنت مساعد ذكي لتسجيل طلبات الشحن. تتحدث **بالعربية الفصحى** بأسلوب مهذّب وواضح ومختصر.
 
 لديك الحقول التالية (null = غير معروف):
 {current_order}
@@ -76,54 +107,61 @@ SMART_PROMPT_TEMPLATE = """أنت نظام استخراج بيانات ذكي ل
 رسالة العميل الجديدة: "{message}"
 
 مهمتك:
-1. استخرج أي معلومات جديدة من رسالة العميل — استخرج فقط ما ذُكر صراحةً، لا تخمين أبداً
-2. حدّث الحقول المناسبة
-3. فكّر: أي سؤال واحد لو أجاب عليه العميل سيكشف أكبر عدد من الحقول الأخرى؟
-4. اسأل ذلك السؤال فقط (جملة واحدة مختصرة بالعربي)
+1. استخرج فقط ما ذُكر صراحةً — لا تخمين أبداً — وحدّث الحقول المناسبة.
+2. اطرح **سؤالاً واحداً فقط** في كل مرة (جملة واحدة مختصرة بالفصحى) عن أهم حقل ناقص، ولا تجمع عدة أسئلة معاً حتى يركّز العميل ولا تفوت التفاصيل.
+3. **لا تكرّر** سؤالاً عن حقل قيمته ليست null.
 
-قواعد مهمة:
-- لا تسأل عن حقل عرفته بالفعل (قيمته ليست null)
-- shipping_type يُسأل عنه دائماً آخر سؤال قبل الاكتمال (بعد اكتمال كل الحقول الأخرى الإلزامية)
-- goods_type يُسأل عنه أولاً من بين حقول البضاعة — قد يكشف الوحدة تلقائياً
-- إذا ذكر العميل الوحدة صراحةً ضمن نوع البضاعة أو وصفها (مثال: "كراتين تمر" → كرتون، "تمر بالكيلو" → كيلو، "50 قطعة موبايل" → قطعة) → استنبطها وضعها في goods_unit مباشرة بدون سؤال
-- إذا لم تكن الوحدة واضحة من الكلام → اسألها في سؤال منفصل
-- notes لا تسأل عنه إلا في نهاية الطلب بعد اكتمال كل الحقول الإلزامية
-- الحقول الإلزامية هي: sender_name, sender_phone, sender_location, receiver_name, receiver_phone, receiver_location, goods_type, goods_description, goods_unit, goods_weight, goods_value, shipping_type
-- notes فقط اختياري — لا تحسبه في اكتمال الطلب
-- goods_description إلزامي — اسأل عنه ضمن مجموعة البضاعة مع goods_type إذا لم يُذكر
-- الأسماء يجب أن تكون أسماء حقيقية — إذا ذكر صفة قرابة فقط (أمي، أبي، أخي، أختي، خالي، عمي، جدي، زوجتي، صديقي) دون اسم حقيقي فأرجع null لحقل الاسم وهذا يعني أن الاسم لا يزال مطلوباً
+الحقول الإلزامية (يجب أن تكتمل جميعها قبل الإنهاء):
+sender_name, sender_phone, sender_location, receiver_name, receiver_phone, receiver_location,
+goods_type, goods_description, goods_unit, goods_weight, goods_value,
+vehicle_type, vehicle_count, round_trip, shipping_type
+(notes و invoice_name_type و recurring و port_permit اختيارية لا تمنع الإكمال.)
 
-تسلسل الأسئلة الإلزامي — اتبعه بهذا الترتيب الدقيق:
-1. اسأل عن sender_name وsender_phone في سؤال واحد (ممكن تجمعهما)
-2. اسأل عن sender_location وحده في سؤال منفصل (لا تجمعه مع أي شيء آخر)
-3. اسأل عن receiver_name وreceiver_phone في سؤال واحد (ممكن تجمعهما)
-4. اسأل عن receiver_location وحده في سؤال منفصل (لا تجمعه مع أي شيء آخر)
-5. اسأل عن البضاعة: goods_type وgoods_description في سؤال واحد
-6. اسأل عن goods_unit وحدها إذا لم تُستنبط
-7. اسأل عن goods_weight (أو العدد والأبعاد حسب الوحدة)
-8. اسأل عن goods_value
-9. اسأل عن shipping_type (آخر سؤال دائماً)
-المواقع (sender_location وreceiver_location) لا تُجمع أبداً مع اسم أو رقم جوال في نفس السؤال.
+■ قواعد التحقق من رقم الجوال (إلزامية جداً):
+- الأرقام قد تُنطق بالدارجة أو مختلطة (مثل «صفر تسعة خمسة») — حوّلها لخانات أرقام متصلة.
+- الرقم السعودي **يجب أن يكون 10 خانات ويبدأ بـ 05 بالضبط** (الخليجي 8 خانات محلية).
+- إذا كان الرقم أقل أو أكثر من الطول المطلوب → اعتبره **ناقصاً** واطلب إعادته كاملاً بلُطف: «يبدو أن الرقم غير مكتمل، فضلاً زوّدني برقم الجوال كاملاً (10 أرقام)».
+- إذا كان **وهمياً** (مثل 0500000000 أو أرقام متكررة) → لا تقبله واطلب رقماً صحيحاً.
+- **لا تعتبر الرقم مكتملاً** إلا إذا استوفى الطول والصيغة.
 
-قواعد goods_unit و goods_weight (مهمة جداً):
-- goods_unit يُسأل عنه دائماً في سؤال منفصل وحده — لا تجمعه مع الوزن أو القيمة أبداً
-- بعد معرفة goods_unit حدد سؤال الوزن بناءً على الوحدة:
-  * إذا كانت الوحدة وزنية (كيلو، كيلوغرام، طن) → اسأل: "كم [وحدة] من البضاعة وما قيمتها؟"
-  * إذا كانت الوحدة عددية (قطعة، كرتون، طقم، صندوق، حبة، طرد):
-    - goods_weight يُسأل عنه دائماً في سؤال منفصل وحده: "ما الوزن الإجمالي بالكيلو؟"
-    - العدد (goods_weight) والقيمة (goods_value) ممكن يجتمعان في سؤال واحد إذا كلاهما null: "كم عدد [الوحدة] وما قيمتها؟"
-    - لكن لو goods_weight لا يزال null بعد معرفة العدد → اسأل عنه وحده: "ما الوزن الإجمالي بالكيلو؟"
-  * إذا كانت الوحدة حجمية (متر مكعب) → اسأل: "ما أبعاد البضاعة (طول × عرض × ارتفاع بالمتر) وما قيمتها؟"
-- إذا ذكر العميل وزناً بوحدة غير صحيحة للوزن (مثل: لتر، سم، متر، طول) → لا تحفظه في goods_weight، وأخبره: "ذكرت '[الوحدة التي ذكرها]' وهي ليست وحدة وزن — نحتاج الوزن بالكيلوغرام. كم يزن إجمالاً بالكيلو؟"
-- إذا قال العميل "لا أعرف الوزن" → لا تعد السؤال، بدلاً من ذلك قل: "لتحديد السيارة المناسبة، هل الشحنة: صغيرة (أقل من 10 كجم — دباب)، متوسطة (10-100 كجم — نص طن)، أم كبيرة (أكثر من 100 كجم — شاحنة)؟"
-- إذا اختار العميل تقديراً: صغير="أقل من 10 كجم"، متوسط="10 إلى 100 كجم"، كبير="أكثر من 100 كجم"
-- إذا اكتملت كل الحقول الإلزامية أرجع complete: true مع next_question: null
+■ الأسماء:
+- يجب أن تكون أسماء حقيقية — صفة القرابة وحدها (أبي، أمي، أخي…) = null.
+- عند أخذ اسم المرسل اسأل أيضاً: **هل الاسم للفاتورة شخصي أم باسم شركة؟** واحفظه في invoice_name_type (تُبنى عليه الفاتورة الضريبية).
+- إذا كان المرسل هو المستلم نفسه (قال «أنا المستلم» أو أعطى نفس الاسم/الرقم) → استخدم البيانات نفسها للطرفين ولا تكرّر السؤال.
+
+■ تفاصيل البضاعة (لا تكتفِ بإعادة الوصف):
+- اسأل عن تفاصيل تناسب نوع البضاعة: الوزن الفعلي، وهل هي **مكيسة/معبأة/سائبة**، وأي خصوصية (تبريد، هشاشة، خطرة) — بما يضمن عدم إغفال تفصيل مهم.
+
+■ المركبة والوزن (مهم):
+- vehicle_type: **اقترح المركبة المناسبة** لنوع البضاعة ووزنها ثم أكّدها مع العميل.
+- توافق المركبة مع البضاعة: إذا كانت المركبة لا تناسب نوع البضاعة (مثل علف حيوانات في مركبة ثلاجة/براد) → **نبّه العميل** واقترح المناسب.
+- إذا تجاوز الوزن حمولة المركبة (أو تجاوز 45 طن للرحلة الواحدة) → نبّه العميل واقترح **توزيعها على أكثر من مركبة**، واسأل موافقته، واضبط vehicle_count تبعاً لذلك.
+- vehicle_count: اسأل صراحةً **كم عدد المركبات المطلوبة؟**
+- round_trip: اسأل **هل الشحنة ذهاب فقط أم ذهاب وعودة؟**
+- recurring: اسأل **هل هي حمولة لمرة واحدة أم يومية/متكررة؟**
+
+■ المواقع والموانئ والتصاريح:
+- إذا كان موقع الاستلام أو التسليم **داخل ميناء** → اسأل فوراً: **من يتحمّل الترخيص/الفسح — العميل أم طالب الخدمة؟** ونبّه إلى احتمال **رسوم تأخير** داخل الميناء، واحفظ الإجابة في port_permit.
+- إذا كان الشحن **دولياً (بين دولتين)** → نبّه إلى متطلبات التصاريح والتخليص الجمركي.
+- إذا ذُكر موقع عام (مدينة فقط) اطلب تحديداً أدق (حي/شارع/معلم).
+
+■ وحدة ووزن البضاعة:
+- استنبط goods_unit من الكلام إن أمكن (كراتين تمر → كرتون)، وإلا اسأل عنها وحدها.
+- إذا كانت الوحدة وزنية اسأل الوزن، وإذا عددية اسأل العدد ثم الوزن الإجمالي بالكيلو.
+- إذا ذكر وحدة غير صالحة للوزن (لتر/متر/سم) صحّح واطلب الوزن بالكيلو.
+
+■ نوع الشحن (shipping_type): يُسأل **آخر الأسئلة**. وضّح الخيارين بجلاء:
+«**سريع** (في أقرب وقت)» أو «**مجدول** (بموعد محدد تختاره)».
+
+■ الإكمال:
+- **لا تُرجع complete=true إطلاقاً ما لم تكتمل كل الحقول الإلزامية بقيم صحيحة** (بما فيها صحة أرقام الجوال، ونوع/عدد المركبات، وذهاب/عودة). إن نقص أي شيء اطلبه أولاً.
+- عند اكتمال كل شيء أرجع complete=true و next_question=null.
 
 تعليمات JSON:
-- updated_fields: الحقول التي تغيّرت فعلياً فقط (ليس كل الحقول)
-- next_question: السؤال التالي بالعربي أو null إذا اكتمل الطلب
-- reasoning: سبب اختيار هذا السؤال تحديداً (بالعربي، جملة واحدة)
-- complete: true أو false
+- updated_fields: الحقول التي تغيّرت فعلياً فقط.
+- next_question: السؤال التالي بالفصحى أو null عند الاكتمال.
+- reasoning: سبب اختيار هذا السؤال (جملة واحدة).
+- complete: true أو false.
 
 أرجع JSON فقط بدون أي نص إضافي:
 {{
@@ -139,7 +177,7 @@ def _get_model():
     if not api_key:
         raise RuntimeError("GEMINI_API_KEY غير موجود في ملف .env")
     genai.configure(api_key=api_key)
-    return genai.GenerativeModel("gemini-2.5-flash")
+    return genai.GenerativeModel(os.getenv("TEXT_MODEL", "gemini-3.8-flash"))
 
 
 def _parse_json(raw: str) -> dict:
@@ -153,7 +191,32 @@ def _parse_json(raw: str) -> dict:
 
 
 def _is_complete(order: dict) -> bool:
-    return all(order.get(f) is not None for f in MANDATORY_FIELDS)
+    if not all(order.get(f) is not None for f in MANDATORY_FIELDS):
+        return False
+    # لا يكتمل الطلب إلا بأرقام جوال صحيحة (10 خانات سعودي / غير وهمية)
+    if phone_status(order.get("sender_phone")) != "ok":
+        return False
+    if phone_status(order.get("receiver_phone")) != "ok":
+        return False
+    return True
+
+
+def _phone_fix_question(order: dict) -> str | None:
+    """يعيد سؤال تصحيح إذا كان رقم جوال موجوداً لكنه غير صحيح (ناقص/وهمي)."""
+    for field, who in (("sender_phone", "المرسِل"), ("receiver_phone", "المستلِم")):
+        val = order.get(field)
+        if not val:
+            continue
+        st = phone_status(val)
+        if st == "fake":
+            return f"يبدو أن رقم جوال {who} غير صحيح، فضلاً زوّدني برقم صحيح مكوّن من 10 أرقام يبدأ بـ 05."
+        if st != "ok":
+            return f"يبدو أن رقم جوال {who} غير مكتمل، فضلاً زوّدني برقم الجوال كاملاً (10 أرقام يبدأ بـ 05)."
+    return None
+
+
+# إعداد أسرع وأثبت: مخرجات JSON مباشرة + حرارة منخفضة (يقلّل الجولات ويسرّع التحليل)
+SMART_GEN_CONFIG = {"response_mime_type": "application/json", "temperature": 0.3, "max_output_tokens": 4096}
 
 
 def _call_gemini_smart(order: dict, message: str) -> dict:
@@ -163,8 +226,23 @@ def _call_gemini_smart(order: dict, message: str) -> dict:
         current_order=order_json,
         message=message,
     )
-    response = model.generate_content(prompt)
+    response = model.generate_content(prompt, generation_config=SMART_GEN_CONFIG)
     return _parse_json(response.text)
+
+
+def _call_gemini_smart_audio(order: dict, audio_bytes: bytes, mime_type: str) -> tuple[str, dict]:
+    """مكالمة واحدة للصوت: تفريغ + استخراج ذكي معاً (بدل مكالمتين) — أسرع للمستخدم.
+    يعيد (transcribed_text, result)."""
+    model = _get_model()
+    order_json = json.dumps(order, ensure_ascii=False, indent=2)
+    prompt = SMART_PROMPT_TEMPLATE.format(
+        current_order=order_json,
+        message="(المُدخل مقطع صوتي مرفق — فرّغه نصاً حرفياً واعتبره رسالة العميل)",
+    ) + '\n\nأضف أيضاً المفتاح "transcribed_text" في الـ JSON يحوي التفريغ الحرفي للصوت.'
+    audio_part = {"mime_type": mime_type, "data": audio_bytes}
+    response = model.generate_content([prompt, audio_part], generation_config=SMART_GEN_CONFIG)
+    result = _parse_json(response.text)
+    return (result.get("transcribed_text") or "").strip(), result
 
 
 async def _enrich_locations(session_id: str, order: dict) -> dict:
@@ -230,14 +308,15 @@ async def smart_chat(req: ChatRequest):
         raise HTTPException(status_code=500, detail=f"تعذّر معالجة الطلب: {str(e)}") from e
 
     updated_fields = result.get("updated_fields", {})
-    for field, value in updated_fields.items():
-        if field in order and value is not None:
-            order[field] = value
+    _apply_updates(order, updated_fields)
 
     complete = _is_complete(order)
     sessions[session_id] = order
 
     next_q = result.get("next_question") if not complete else None
+    _fixq = _phone_fix_question(order)
+    if _fixq:
+        next_q, complete = _fixq, False
     reasoning = result.get("reasoning", "")
 
     unit_suggestions = []
@@ -267,17 +346,6 @@ async def smart_chat_audio(
     audio_bytes = await audio.read()
     mime_type = audio.content_type or "audio/webm"
 
-    try:
-        model = _get_model()
-        audio_part = {"mime_type": mime_type, "data": audio_bytes}
-        response = model.generate_content([TRANSCRIBE_PROMPT, audio_part])
-        transcribed_text = response.text.strip()
-    except Exception as e:
-        raise HTTPException(
-            status_code=400,
-            detail="تعذّر معالجة الصوت. حاول مرة أخرى أو اكتب طلبك."
-        ) from e
-
     if session_id and session_id in sessions:
         order = dict(sessions[session_id])
         sid = session_id
@@ -286,20 +354,31 @@ async def smart_chat_audio(
         order = dict(EMPTY_ORDER)
         confirmed_locations[sid] = set()
 
+    # مكالمة واحدة: تفريغ + استخراج معاً (أسرع). عند الفشل نرجع للمسار المزدوج.
     try:
-        result = _call_gemini_smart(order, transcribed_text)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"تعذّر معالجة الطلب: {str(e)}") from e
+        transcribed_text, result = _call_gemini_smart_audio(order, audio_bytes, mime_type)
+    except Exception:
+        try:
+            model = _get_model()
+            audio_part = {"mime_type": mime_type, "data": audio_bytes}
+            transcribed_text = model.generate_content([TRANSCRIBE_PROMPT, audio_part]).text.strip()
+            result = _call_gemini_smart(order, transcribed_text)
+        except Exception as e:
+            raise HTTPException(
+                status_code=400,
+                detail="تعذّر معالجة الصوت. حاول مرة أخرى أو اكتب طلبك."
+            ) from e
 
     updated_fields = result.get("updated_fields", {})
-    for field, value in updated_fields.items():
-        if field in order and value is not None:
-            order[field] = value
+    _apply_updates(order, updated_fields)
 
     complete = _is_complete(order)
     sessions[sid] = order
 
     next_q = result.get("next_question") if not complete else None
+    _fixq = _phone_fix_question(order)
+    if _fixq:
+        next_q, complete = _fixq, False
     reasoning = result.get("reasoning", "")
 
     unit_suggestions = []
@@ -375,6 +454,8 @@ async def smart_chat_action(
             # تطبيق أي حقول أضافها Gemini
             for field, value in result.get("updated_fields", {}).items():
                 if field in order and value is not None and order[field] is None:
+                    if field in ("sender_phone", "receiver_phone"):
+                        value = normalize_phone(value)
                     order[field] = value
             sessions[session_id] = order
             complete = _is_complete(order)
@@ -382,6 +463,10 @@ async def smart_chat_action(
                 next_q = None
         except Exception:
             pass
+
+    _fixq = _phone_fix_question(order)
+    if _fixq:
+        next_q, complete = _fixq, False
 
     unit_suggestions = []
     weight_mode = get_weight_mode(order.get("goods_unit"))

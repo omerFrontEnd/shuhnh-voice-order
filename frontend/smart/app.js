@@ -19,6 +19,7 @@ let audioChunks   = [];
 let isRecording   = false;
 let mapsLoaded    = false;
 let pendingMapInits = [];
+let activeMapConfirm = null; // يؤكد الخريطة الظاهرة حالياً (للتأكيد الصوتي)
 
 const FIELD_LABELS = {
   sender_name:      "اسم المرسل",
@@ -27,11 +28,17 @@ const FIELD_LABELS = {
   receiver_name:    "اسم المستلم",
   receiver_phone:   "جوال المستلم",
   receiver_location:"موقع التسليم",
+  invoice_name_type:"اسم الفاتورة (شخصي/شركة)",
   goods_type:       "نوع البضاعة",
   goods_description:"وصف البضاعة",
   goods_unit:       "وحدة البضاعة",
   goods_weight:     "وزن البضاعة",
   goods_value:      "قيمة البضاعة (ريال)",
+  vehicle_type:     "نوع المركبة",
+  vehicle_count:    "عدد المركبات",
+  round_trip:       "ذهاب/عودة",
+  recurring:        "التكرار",
+  port_permit:      "الترخيص (ميناء)",
   shipping_type:    "نوع الشحن",
   notes:            "ملاحظات",
 };
@@ -43,7 +50,7 @@ function loadGoogleMaps(apiKey) {
   if (mapsLoaded || document.querySelector('script[data-gm]')) return;
   const script = document.createElement("script");
   script.setAttribute("data-gm", "1");
-  script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&callback=onGoogleMapsReady&language=ar`;
+  script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&libraries=places&callback=onGoogleMapsReady&language=ar&region=SA`;
   script.async = true;
   script.defer = true;
   document.head.appendChild(script);
@@ -129,10 +136,10 @@ function scrollBottom() {
 ══════════════════════════════════════════ */
 function _renderOrderSections(order, container, orderLabel) {
   const sections = [
-    { title: "المرسل", fields: ["sender_name","sender_phone","sender_location"] },
+    { title: "المرسل", fields: ["sender_name","sender_phone","sender_location","invoice_name_type"] },
     { title: "المستلم", fields: ["receiver_name","receiver_phone","receiver_location"] },
     { title: "البضاعة", fields: ["goods_type","goods_description","goods_unit","goods_weight","goods_value"] },
-    { title: "الشحن", fields: ["shipping_type"] },
+    { title: "المركبة والشحن", fields: ["vehicle_type","vehicle_count","round_trip","recurring","shipping_type","port_permit"] },
     { title: "ملاحظات", fields: ["notes"] },
   ];
 
@@ -166,7 +173,11 @@ function _renderOrderSections(order, container, orderLabel) {
   });
 }
 
-function showSummary(orders) {
+let summarySid = null;
+function showSummary(orders, sid) {
+  summarySid = sid || sessionId;
+  confirmOrderBtn.disabled = false;
+  confirmOrderBtn.textContent = "موافق — إرسال الطلب";
   summaryBody.innerHTML = "";
   const list = Array.isArray(orders) ? orders : [orders];
 
@@ -180,9 +191,29 @@ function showSummary(orders) {
     }
   });
 
+  // زر تعديل — يتيح الرجوع وتغيير أي بيان قبل تأكيد الطلب
+  const editBtn = document.createElement("button");
+  editBtn.type = "button";
+  editBtn.className = "summary-edit-btn";
+  editBtn.textContent = "✎ تعديل البيانات";
+  editBtn.addEventListener("click", enableEdit);
+  summaryBody.appendChild(editBtn);
+
   summaryCard.classList.add("visible");
   newSessionBtn.classList.add("visible");
   summaryCard.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+// يفتح وضع التعديل: يخفي الملخّص ويعيد تفعيل الإدخال ليطلب المستخدم أي تغيير
+function enableEdit() {
+  isComplete = false;
+  summaryCard.classList.remove("visible");
+  msgInput.disabled = false;
+  sendBtn.disabled  = false;
+  micBtn.disabled   = false;
+  msgInput.placeholder = "اكتب التعديل المطلوب...";
+  appendBubble("تفضّل، اكتب التعديل المطلوب (مثال: «غيّر نوع الشحن إلى سريع» أو «صحّح رقم المستلم»).", "bot");
+  msgInput.focus();
 }
 
 /* ══════════════════════════════════════════
@@ -244,8 +275,8 @@ function isShippingTypeQuestion(text) {
 
 function appendShippingButtons() {
   const types = [
-    { label: "سريع",   sub: "توصيل عاجل",    value: "سريع" },
-    { label: "مجدول",  sub: "توصيل في موعد", value: "مجدول" },
+    { label: "سريع",   sub: "الشحن بأقرب وقت ممكن",       value: "سريع" },
+    { label: "مجدول",  sub: "الشحن بموعد محدد تختاره",    value: "مجدول" },
   ];
 
   const row = document.createElement("div");
@@ -408,12 +439,14 @@ function appendMapCard(locationField, locationCheck) {
   const exactMatch      = !needsRefinement && !!placeLat;
 
   if (needsRefinement) {
-    const msg = locationCheck?.message || "حدد الموقع على الخريطة أو اكتبه يدوياً أدناه";
+    const msg = locationCheck?.message || "ابحث عن المنطقة أو حدّد الموقع على الخريطة";
     mapNotice.textContent = msg;
     mapNotice.classList.remove("hidden");
-    addrInput.classList.remove("hidden");
-    btnConfirmAddr.classList.remove("hidden");
   }
+  // حقل البحث ظاهر دائماً — للبحث عن منطقة/مكان على الخريطة
+  addrInput.classList.remove("hidden");
+  btnConfirmAddr.classList.remove("hidden");
+  addrInput.placeholder = "🔎 ابحث عن منطقة أو حي أو معلم…";
 
   function initMap(lat, lng) {
     mapInstance = new google.maps.Map(mapContainer, {
@@ -432,6 +465,34 @@ function appendMapCard(locationField, locationCheck) {
       chosenAddr.textContent = locationCheck?.place?.formatted_address || "";
       btnSubmit.dataset.address = locationCheck?.place?.formatted_address || "";
       btnSubmit.disabled = false;
+    }
+
+    // بحث الخريطة (Places Autocomplete) — يبحث عن منطقة/حي/معلم ويحرّك الخريطة والعلامة
+    if (google.maps.places && google.maps.places.Autocomplete) {
+      try {
+        const ac = new google.maps.places.Autocomplete(addrInput, {
+          componentRestrictions: { country: ["sa", "ae", "kw", "qa", "bh", "om"] },
+          fields: ["geometry", "formatted_address", "name"],
+        });
+        ac.bindTo("bounds", mapInstance);
+        ac.addListener("place_changed", () => {
+          const place = ac.getPlace();
+          if (!place.geometry || !place.geometry.location) return;
+          const pLat = place.geometry.location.lat();
+          const pLng = place.geometry.location.lng();
+          _cityLat = pLat; _cityLng = pLng;          // اعتبر ناتج البحث المنطقة الصحيحة
+          mapInstance.setCenter({ lat: pLat, lng: pLng });
+          mapInstance.setZoom(15);
+          if (markerInstance) markerInstance.setMap(null);
+          markerInstance = new google.maps.Marker({ position: { lat: pLat, lng: pLng }, map: mapInstance });
+          const addr = place.formatted_address || place.name || "";
+          chosenAddr.textContent = addr;
+          btnSubmit.dataset.address = addr;
+          addrInput.value = addr;
+          mapNotice.classList.add("hidden");
+          btnSubmit.disabled = false;
+        });
+      } catch (_) { /* الأوتوكومبليت اختياري */ }
     }
 
     mapInstance.addListener("click", async (e) => {
@@ -822,12 +883,34 @@ micBtn.addEventListener("click", toggleRecording);
 
 newSessionBtn.addEventListener("click", resetSession);
 
-confirmOrderBtn.addEventListener("click", () => {
-  appendBubble("تم تأكيد الطلب!", "bot");
-  disableInput();
+confirmOrderBtn.addEventListener("click", async () => {
+  if (!summarySid) return;
   confirmOrderBtn.disabled = true;
-  confirmOrderBtn.textContent = "تم الإرسال ✓";
+  confirmOrderBtn.textContent = "جارٍ الإرسال…";
+  try {
+    const res = await fetch(API_BASE.replace(/\/smart$/, "/orders") + "/submit", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_id: summarySid }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.detail || "تعذّر إرسال الطلب");
+    }
+    appendBubble("تم إرسال الطلب إلى فريق العمليات ✓ سنتواصل معك قريباً.", "bot");
+    disableInput();
+    confirmOrderBtn.textContent = "تم إرسال الطلب ✓";
+    editBtnHide();
+  } catch (e) {
+    confirmOrderBtn.disabled = false;
+    confirmOrderBtn.textContent = "موافق — إرسال الطلب";
+    alert(e.message || "تعذّر إرسال الطلب، حاول مرة أخرى");
+  }
 });
+function editBtnHide() {
+  const b = summaryBody.querySelector(".summary-edit-btn");
+  if (b) b.style.display = "none";
+}
 
 /* ══════════════════════════════════════════
    INIT
@@ -849,7 +932,11 @@ const callMessages   = document.getElementById("call-messages");
 const callCards      = document.getElementById("call-cards");
 const callRings      = document.getElementById("call-rings");
 
-const WS_BASE = API_BASE.replace("/api/smart", "").replace("http://", "ws://").replace("https://", "wss://");
+// API_BASE نسبي ("/voice/api/smart") — نبني WS مطلقاً من موقع الصفحة الحالي
+// مع البادئة (/voice) و wss على HTTPS. الناتج مثلاً: wss://host/voice
+const WS_BASE = (location.protocol === "https:" ? "wss://" : "ws://")
+  + location.host
+  + API_BASE.replace(/^https?:\/\/[^/]+/, "").replace("/api/smart", "");
 
 let callWs           = null;
 let callSessionId    = null;
@@ -875,7 +962,7 @@ function appendCallMsg(text, role) {
     wrap.dataset.role = role;
     const label = document.createElement("div");
     label.className = "call-msg-label";
-    label.textContent = role === "ai" ? "شحني" : "أنت";
+    label.textContent = role === "ai" ? "شحنة" : "أنت";
     const bubble = document.createElement("div");
     bubble.className = "call-msg-bubble";
     bubble.textContent = text;
@@ -937,11 +1024,25 @@ async function startCall() {
     console.warn("[callWs] closed — code:", e.code, "reason:", e.reason);
     callStatus.textContent = "انتهت المكالمة";
     stopCallMic();
+    setTimeout(() => showPendingSummary(callSessionId), 1500);
   };
 }
 
 // ── End call ────────────────────────────────────────────────────
+async function showPendingSummary(sid) {
+  if (!sid || summaryCard.classList.contains("visible")) return;
+  try {
+    const r = await fetch(API_BASE.replace(/\/smart$/, "/orders") + "/pending?session_id=" + encodeURIComponent(sid));
+    if (!r.ok) return;
+    const d = await r.json();
+    if (d.orders && d.orders.length && !summaryCard.classList.contains("visible")) showSummary(d.orders, sid);
+  } catch (e) { console.warn("[pending] failed", e); }
+}
+
 function endCall() {
+  const _sid = callSessionId;
+  try { stopCallPlayback(); } catch (e) {}
+  setTimeout(() => showPendingSummary(_sid), 1500);
   if (callWs) {
     callWs.send(JSON.stringify({ type: "end_call" }));
     callWs.close();
@@ -961,12 +1062,12 @@ function handleCallMessage(msg) {
       break;
 
     case "ready":
-      callStatus.textContent = "قل \"مرحبا\" للبدء";
+      callStatus.textContent = "شحنة معك…";
       callRings.classList.add("hidden");
       callMicInd.classList.remove("hidden");
       // بعد 3 ثوان ارجع للحالة العادية
       setTimeout(() => {
-        callStatus.textContent = "متصل — شحني معك";
+        callStatus.textContent = "متصل — شحنة معك";
         callMicInd.classList.add("hidden");
       }, 3000);
       break;
@@ -981,6 +1082,12 @@ function handleCallMessage(msg) {
       appendCallMsg(msg.text, "user");
       callMicInd.classList.remove("hidden");
       callWave.classList.add("hidden");
+      break;
+
+    case "voice_confirm_map":
+      if (!(activeMapConfirm && activeMapConfirm())) {
+        sendFunctionResponse(null, "map_not_ready", { ready: false });
+      }
       break;
 
     case "show_map":
@@ -1007,6 +1114,10 @@ function handleCallMessage(msg) {
     case "show_schedule_picker":
       callWave.classList.add("hidden");
       renderCallScheduleCard(msg);
+      break;
+
+    case "interrupted":
+      stopCallPlayback();
       break;
 
     case "complete_order":
@@ -1044,22 +1155,31 @@ async function startCallMic() {
       sampleRate: 16000,
       channelCount: 1,
       echoCancellation: true,
-      noiseSuppression: true,
+      // كتم الضوضاء في المتصفح يقصّ أوائل الكلمات (يضرّ بالأسماء). نرسل صوتاً أنقى ونترك Gemini يتعامل مع الضوضاء.
+      // للمقارنة: افتح الصفحة بـ ?ns=1 لإعادة كتم الضوضاء.
+      noiseSuppression: new URLSearchParams(location.search).get("ns") === "1",
+      autoGainControl: true,
     }});
 
     callAudioCtx = new AudioContext({ sampleRate: 16000 });
     const source = callAudioCtx.createMediaStreamSource(callMicStream);
 
     // ScriptProcessor as fallback (AudioWorklet needs HTTPS/localhost in some browsers)
-    const bufferSize = 4096;
+    const bufferSize = 2048;
     callScriptProc = callAudioCtx.createScriptProcessor(bufferSize, 1, 1);
     callScriptProc.onaudioprocess = (e) => {
       if (!callWs || callWs.readyState !== WebSocket.OPEN) return;
       const float32 = e.inputBuffer.getChannelData(0);
+      const rms = Math.sqrt(float32.reduce((s, x) => s + x * x, 0) / float32.length);
+      // أثناء كلام المساعد: لا نمرّر إلا صوتاً عالياً (مقاطعة حقيقية). الصدى والضوضاء الخفيفة تُستبدل بصمت
+      // فلا تقاطع المساعد بالخطأ ولا تُربك نبرة صوته.
+      if (callPlaying && rms < 0.03) {
+        callWs.send(new Int16Array(float32.length).buffer);
+        return;
+      }
       const int16 = float32ToInt16(float32);
       callWs.send(int16.buffer);
       // Show mic indicator while user is talking
-      const rms = Math.sqrt(float32.reduce((s, x) => s + x * x, 0) / float32.length);
       if (rms > 0.01) {
         callMicInd.classList.remove("hidden");
         callWave.classList.add("hidden");
@@ -1092,34 +1212,61 @@ function float32ToInt16(buffer) {
 // Gemini Live returns PCM 24kHz 16-bit mono
 let callPlayCtx = null;
 
-function playPcmChunk(arrayBuffer) {
-  if (!callPlayCtx) callPlayCtx = new AudioContext({ sampleRate: 24000 });
-  if (callPlayCtx.state === "suspended") callPlayCtx.resume();
+let callPlayGain = null;
+let callPlayNext = 0;
+let callPlaySources = [];
 
+function _ensurePlayCtx() {
+  if (!callPlayCtx) {
+    callPlayCtx = new AudioContext({ sampleRate: 24000, latencyHint: "interactive" });
+    callPlayGain = callPlayCtx.createGain();
+    callPlayGain.gain.value = 1.0;
+    // ضغط خفيف يمنع التشويه/الطقطقة عند الأصوات العالية
+    const comp = callPlayCtx.createDynamicsCompressor();
+    comp.threshold.value = -12; comp.knee.value = 20; comp.ratio.value = 3;
+    comp.attack.value = 0.003; comp.release.value = 0.15;
+    callPlayGain.connect(comp);
+    comp.connect(callPlayCtx.destination);
+  }
+  if (callPlayCtx.state === "suspended") callPlayCtx.resume();
+}
+
+// تشغيل متصل بلا فجوات: كل مقطع يُجدول مباشرة بعد سابقه
+function playPcmChunk(arrayBuffer) {
   try {
-    const int16 = new Int16Array(arrayBuffer);
-    const float32 = new Float32Array(int16.length);
-    for (let i = 0; i < int16.length; i++) {
-      float32[i] = int16[i] / 32768.0;
-    }
-    const audioBuffer = callPlayCtx.createBuffer(1, float32.length, 24000);
-    audioBuffer.copyToChannel(float32, 0);
-    callAudioQueue.push(audioBuffer);
-    if (!callPlaying) drainAudioQueue();
+    _ensurePlayCtx();
+    const n = arrayBuffer.byteLength >> 1;
+    if (!n) return;
+    const int16 = new Int16Array(arrayBuffer, 0, n);
+    const buf = callPlayCtx.createBuffer(1, n, 24000);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) ch[i] = int16[i] / 32768.0;
+
+    const src = callPlayCtx.createBufferSource();
+    src.buffer = buf;
+    src.connect(callPlayGain);
+    const now = callPlayCtx.currentTime;
+    // مخزن صغير (120ms) عند بدء الكلام لتفادي التقطيع بسبب تأخر الشبكة
+    if (callPlayNext < now + 0.02) callPlayNext = now + 0.12;
+    src.start(callPlayNext);
+    callPlayNext += buf.duration;
+    callPlaySources.push(src);
+    callPlaying = true;
+    src.onended = () => {
+      callPlaySources = callPlaySources.filter(x => x !== src);
+      if (!callPlaySources.length) callPlaying = false;
+    };
   } catch (err) {
     console.error("[playPcmChunk] error:", err);
   }
 }
 
-function drainAudioQueue() {
-  if (callAudioQueue.length === 0) { callPlaying = false; return; }
-  callPlaying = true;
-  const buf = callAudioQueue.shift();
-  const src = callPlayCtx.createBufferSource();
-  src.buffer = buf;
-  src.connect(callPlayCtx.destination);
-  src.onended = drainAudioQueue;
-  src.start();
+// إيقاف فوري لما في الطابور (عند مقاطعة العميل أو إنهاء المكالمة)
+function stopCallPlayback() {
+  callPlaySources.forEach(s => { try { s.onended = null; s.stop(); } catch (e) {} });
+  callPlaySources = [];
+  callPlayNext = 0;
+  callPlaying = false;
 }
 
 // ── Interactive cards during call ─────────────────────────────
@@ -1192,8 +1339,15 @@ function renderCallMapCard(msg) {
     pendingMapInits.push(doInit);
   }
 
+  activeMapConfirm = () => {
+    if (submitBtn.disabled) return false;
+    submitBtn.click();
+    return true;
+  };
+
   submitBtn.addEventListener("click", () => {
     submitBtn.disabled = true;
+    activeMapConfirm = null;
     sendFunctionResponse(callId, "show_map", {
       field, lat: chosenLat, lng: chosenLng, address: chosenAddr,
     });
@@ -1305,12 +1459,13 @@ function renderCallScheduleCard(msg) {
 
 async function handleCallComplete(msg) {
   const order = msg.order || {};
+  const sid = callSessionId;
   sendFunctionResponse(msg.call_id, "complete_order", { result: "done" });
 
   setTimeout(() => {
     endCall();
     const allOrders = [...callSavedOrders, order].filter(o => o && Object.keys(o).length > 0);
     callSavedOrders = [];
-    if (allOrders.length > 0) showSummary(allOrders);
+    if (allOrders.length > 0) showSummary(allOrders, sid);
   }, 3000);
 }
