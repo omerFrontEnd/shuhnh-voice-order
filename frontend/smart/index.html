@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>شحنة الذكية</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css?v=20261129b" />
+</head>
+<body>
+
+  <header>
+    <div>
+      <div class="logo">شحنة ✦</div>
+      <div class="subtitle">أخبرني بطلبك وسأسألك فقط عما أحتاجه</div>
+    </div>
+    <button id="call-btn" class="btn-call" title="مكالمة صوتية مع شحنة">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20">
+        <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07A19.5 19.5 0 0 1 4.69 12 19.79 19.79 0 0 1 1.61 3.46 2 2 0 0 1 3.58 1h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L7.91 8.54a16 16 0 0 0 6.29 6.29l.92-.92a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/>
+      </svg>
+      <span>مكالمة</span>
+    </button>
+  </header>
+
+  <div class="container">
+
+    <!-- Chat messages -->
+    <div id="chat-area"></div>
+
+    <!-- Summary card (shown on completion) -->
+    <div id="summary-card">
+      <div class="summary-header">
+        <div class="check-icon">✓</div>
+        ملخص الطلب
+      </div>
+      <div class="summary-body" id="summary-body"></div>
+      <div class="summary-actions">
+        <button id="confirm-order-btn" class="btn-confirm">موافق — إرسال الطلب</button>
+      </div>
+    </div>
+
+    <!-- New session button -->
+    <button id="new-session-btn">+ طلب جديد</button>
+
+    <!-- Recording status -->
+    <div id="recording-status" class="recording-status hidden">
+      <div class="pulse"></div>
+      <span>جارٍ التسجيل...</span>
+    </div>
+
+    <!-- Input bar -->
+    <div class="input-bar">
+      <textarea
+        id="msg-input"
+        rows="1"
+        placeholder="اكتب طلبك أو سجّل صوتاً..."
+        autocomplete="off"
+        autocorrect="off"
+        spellcheck="false"
+      ></textarea>
+      <button id="send-btn" aria-label="إرسال">
+        <svg viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg">
+          <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z"/>
+        </svg>
+      </button>
+      <button id="mic-btn" class="btn-mic" aria-label="تسجيل صوتي">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+          <line x1="12" y1="19" x2="12" y2="23"/>
+          <line x1="8" y1="23" x2="16" y2="23"/>
+        </svg>
+      </button>
+    </div>
+
+  </div>
+
+  <!-- Map card template (cloned per use) -->
+  <template id="tpl-map-card">
+    <div class="chat-card map-card">
+      <div class="card-label"></div>
+      <div class="map-notice hidden"></div>
+      <div class="map-container"></div>
+      <div class="map-chosen-address"></div>
+      <textarea class="map-address-input hidden" rows="2" dir="rtl" placeholder="اكتب العنوان..."></textarea>
+      <div class="card-actions">
+        <button class="btn-confirm-address btn-secondary-sm hidden">تأكيد النص</button>
+        <button class="btn-submit-address btn-primary-sm" disabled>تأكيد الموقع</button>
+      </div>
+    </div>
+  </template>
+
+  <!-- Dimensions card template -->
+  <template id="tpl-dimensions-card">
+    <div class="chat-card dimensions-card">
+      <div class="card-label">أبعاد البضاعة (بالمتر)</div>
+      <div class="dimensions-grid">
+        <div class="dim-field">
+          <label>الطول</label>
+          <input type="number" class="dim-length" min="0.1" step="0.1" placeholder="م" />
+        </div>
+        <div class="dim-field">
+          <label>العرض</label>
+          <input type="number" class="dim-width" min="0.1" step="0.1" placeholder="م" />
+        </div>
+        <div class="dim-field">
+          <label>الارتفاع</label>
+          <input type="number" class="dim-height" min="0.1" step="0.1" placeholder="م" />
+        </div>
+      </div>
+      <div class="dim-preview"></div>
+      <div class="card-actions">
+        <button class="btn-change-unit btn-link-sm">تغيير الوحدة</button>
+        <button class="btn-send-dims btn-primary-sm" disabled>تأكيد</button>
+      </div>
+    </div>
+  </template>
+
+  <!-- Schedule card template -->
+  <template id="tpl-schedule-card">
+    <div class="chat-card schedule-card">
+      <div class="card-label">حدد موعد الاستلام</div>
+      <div class="schedule-grid">
+        <div class="schedule-field">
+          <label>التاريخ</label>
+          <input type="date" class="schedule-date" />
+        </div>
+        <div class="schedule-field">
+          <label>الوقت</label>
+          <input type="time" class="schedule-time" />
+        </div>
+      </div>
+      <div class="card-actions">
+        <button class="btn-confirm-schedule btn-primary-sm" disabled>تأكيد الموعد</button>
+      </div>
+    </div>
+  </template>
+
+  <!-- Notes card template -->
+  <template id="tpl-notes-card">
+    <div class="chat-card notes-card">
+      <div class="card-label">ملاحظات إضافية (اختياري)</div>
+      <textarea class="notes-input" rows="3" dir="rtl" placeholder="مثال: البضاعة هشة، لا تعرض للشمس..."></textarea>
+      <div class="card-actions">
+        <button class="btn-skip-notes btn-secondary-sm">تخطي</button>
+        <button class="btn-save-notes btn-primary-sm">حفظ ومتابعة</button>
+      </div>
+    </div>
+  </template>
+
+  <!-- ══════ Voice Call Overlay ══════ -->
+  <div id="call-overlay" class="call-overlay hidden">
+    <div class="call-screen">
+
+      <!-- Avatar -->
+      <div class="call-avatar-wrap">
+        <div class="call-avatar" id="call-avatar">
+          <svg viewBox="0 0 60 60" fill="none" xmlns="http://www.w3.org/2000/svg" width="48" height="48">
+            <circle cx="30" cy="22" r="12" fill="white" fill-opacity="0.9"/>
+            <path d="M8 50c0-12.15 9.85-22 22-22s22 9.85 22 22" stroke="white" stroke-width="3" stroke-linecap="round" fill="none" opacity="0.9"/>
+          </svg>
+        </div>
+        <div class="call-rings hidden" id="call-rings">
+          <div class="ring ring-1"></div>
+          <div class="ring ring-2"></div>
+          <div class="ring ring-3"></div>
+        </div>
+      </div>
+
+      <div class="call-name">شحنة</div>
+      <div class="call-status" id="call-status">جارٍ الاتصال...</div>
+
+      <!-- Sound wave (while AI is speaking) -->
+      <div class="call-wave hidden" id="call-wave">
+        <div class="wave-bar"></div><div class="wave-bar"></div><div class="wave-bar"></div>
+        <div class="wave-bar"></div><div class="wave-bar"></div><div class="wave-bar"></div>
+        <div class="wave-bar"></div><div class="wave-bar"></div>
+      </div>
+
+      <!-- Mic indicator (while user is speaking) -->
+      <div class="call-mic-indicator hidden" id="call-mic-indicator">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="18" height="18">
+          <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+          <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+        </svg>
+        <span>تتكلم...</span>
+      </div>
+
+      <!-- Messages during call -->
+      <div class="call-messages" id="call-messages"></div>
+
+      <!-- Interactive cards during call -->
+      <div class="call-cards" id="call-cards"></div>
+
+      <!-- End call button -->
+      <button class="btn-end-call" id="end-call-btn">
+        <svg viewBox="0 0 24 24" fill="currentColor" width="28" height="28">
+          <path d="M6.6 10.8c1.4 2.8 3.8 5.1 6.6 6.6l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.58.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.58.11.35.03.74-.25 1.02L6.6 10.8z"/>
+        </svg>
+        إنهاء المكالمة
+      </button>
+
+    </div>
+  </div>
+
+  <script>
+    // Google Maps API key injected from backend env — fallback handled in app.js
+    window.GOOGLE_MAPS_API_KEY = "";
+  </script>
+  <script src="app.js?v=20261129d"></script>
+</body>
+</html>

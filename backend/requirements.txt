@@ -1,5 +1,9 @@
-fastapi>=0.111
-uvicorn[standard]>=0.29
-google-genai>=0.8
-python-dotenv>=1.0
-websockets>=12
+fastapi==0.115.12
+uvicorn[standard]==0.34.3
+python-multipart==0.0.20
+google-generativeai==0.8.5
+google-genai>=1.16.0
+websockets>=13.0
+httpx==0.28.1
+python-dotenv==1.1.0
+pydantic==2.11.7
